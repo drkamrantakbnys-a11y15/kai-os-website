@@ -43,7 +43,8 @@ test('sales ON: CTA goes only to the approved Razorpay checkout and the offer is
   assert.ok(validatePaymentUrl(href).ok);
   assert.deepEqual([...new Set(decoded.match(RAZORPAY_URL))], [href], 'payment URL must appear only as the CTA');
   for (const text of ['Freelancer Invoice Review Kit — ₹199', '₹199 (INR), one-time', 'introductory price', 'digital product', 'delivered by email',
-    'email the kit to the email address you provided during Razorpay checkout, within 24 hours after verification', 'enter the email address where you want the kit', "You don't need to contact us", 'Problem with a payment or delivery?',
+    'may not collect your email', 'cannot deliver automatically to it', 'email us your payment reference', 'from the address where you want the kit',
+    'does not establish that a payment succeeded', 'within 24 hours after verification', 'email your payment reference afterwards', 'is not delivered automatically',
     'Pay ₹199 on Razorpay', 'I have read the kit terms', 'charged twice or pay in error', 'materially differs from its description', 'consumer rights are not affected',
     'Support:', '14 days', 'For:', 'Not for:', 'Sold by Kamran Tak, operating under the Project KAI brand']) assert.ok(decoded.includes(text), text);
   assert.match(article, /href="\/kit-terms"/);
@@ -54,11 +55,19 @@ test('sales ON: CTA goes only to the approved Razorpay checkout and the offer is
   assert.equal(inputs.length, 1, 'only the acknowledgement checkbox is allowed');
   assert.match(inputs[0], /type="checkbox"/); assert.match(inputs[0], /id="pk018-ack"/);
   assert.ok(!/<form\b|<textarea\b|<select\b/i.test(main));
+  const deliveryLink = new URL(ctaHref('pk018-delivery-request'));
+  assert.equal(deliveryLink.protocol, 'mailto:'); assert.equal(deliveryLink.pathname, 'drkamrantakbnys@gmail.com');
+  assert.match(deliveryLink.searchParams.get('subject'), /PK-018 kit delivery - payment reference/);
   const after = new URL(ctaHref('pk018-after-pay'));
   assert.equal(after.protocol, 'mailto:'); assert.equal(after.pathname, 'drkamrantakbnys@gmail.com');
   assert.match(after.searchParams.get('subject'), /PK-018 payment or delivery problem/);
-  assert.ok(!/After paying, email|from the address where you want the kit|send the Freelancer Invoice Review Kit to this email address/i.test(decoded), 'buyers must not be required to email us to receive the kit');
   assert.match(after.searchParams.get('body'), /Do not include card, UPI, bank or OTP details/);
+  // Regression guard (CEO directive, "Final Customer Delivery Consistency Fix"):
+  // this article must never again claim the kit is delivered automatically to a
+  // checkout-captured address, or tell buyers they never need to contact us --
+  // both were real, confirmed-incorrect claims found and fixed on 2026-10-12.
+  assert.ok(!/you don'?t need to contact us|we deliver (?:it|the kit) automatically|email (?:the kit|it) to the email address you provided during Razorpay checkout|enter the email address where you want the kit/i.test(decoded),
+    'the article must never again promise automatic, no-contact-needed delivery');
 });
 
 const APPROVED_CHECKOUT = 'https://rzp.io/rzp/projectkai-pk018'; // reusable Razorpay Payment Page
@@ -102,18 +111,27 @@ test('sensitive-data warning and professional limitations are visible', () => {
 test('kit terms page carries the final v1.1 customer terms', () => {
   const t = decode(kitTerms).replace(/\s+/g, ' ');
   for (const text of ['Kamran Tak, operating under the Project KAI brand', 'Version 1.1', 'PK018-KIT-V1.1', 'digital product', 'personal-use licence',
-    'You may not resell', 'repackage the kit', 'within 24 hours after your payment has been verified as successful', 'It is sent to the email address you provided during Razorpay checkout', 'you do not need to contact us to receive it', 'so we can match your payment and resend it', 'duplicate or erroneous payment',
+    'You may not resell', 'repackage the kit', 'may not collect an email address', 'email us from the address where you want the kit', 'with your payment reference',
+    'does not establish that a payment succeeded', 'within 24 hours after verification', 'duplicate or erroneous payment',
     'materially differs from its description', 'Nothing in these terms excludes or limits any rights you have under applicable consumer law',
     '14 days after delivery', 'not legal, tax, accounting or financial advice', 'limited to the amount you paid',
     'never ask for your passwords, OTP codes, bank credentials or card credentials']) assert.ok(t.includes(text), text);
-  assert.ok(!/\[OWNER|DRAFT|proposed|owner review|KYVERIQ|not useful to you|no refunds|non-refundable|waive|(?:incl|excl)\w*\.? (?:of )?GST|email us from the address where you want the kit/i.test(t));
+  assert.ok(!/\[OWNER|DRAFT|proposed|owner review|KYVERIQ|not useful to you|no refunds|non-refundable|waive|(?:incl|excl)\w*\.? (?:of )?GST/i.test(t));
+  // Regression guard: the kit terms must never again claim delivery is
+  // automatic to a checkout-captured address with no buyer action needed.
+  assert.ok(!/you do not need to contact us to receive it|sent to the email address you provided during Razorpay checkout/i.test(t),
+    'kit terms must never again promise automatic, no-contact-needed delivery');
 });
 
 test('privacy page is accurate and stands alone; terms page links the kit terms', () => {
   const p = decode(privacy);
   assert.ok(!/No analytics service is connected|does not include accounts, payments/i.test(p));
-  for (const text of ['Cloudflare Web Analytics', 'local storage', "Razorpay's hosted checkout", 'never receive your full card number', 'never ask for a password, OTP', 'We deliver the product to the email address you enter at checkout']) assert.ok(p.includes(text), text);
-  assert.ok(p.includes('the email address and phone number you enter at checkout'), 'privacy must disclose checkout email/phone');
+  for (const text of ['Cloudflare Web Analytics', 'local storage', "Razorpay's hosted checkout", 'never receive your full card number', 'never ask for a password, OTP',
+    'may or may not show us an email address or phone number', 'cannot deliver the product automatically to a checkout-captured address', 'you email us your payment reference']) assert.ok(p.includes(text), text);
+  // Regression guard: privacy must never again claim delivery is automatic
+  // to a checkout-captured address.
+  assert.ok(!/we deliver the product to the email address you enter at checkout/i.test(p),
+    'privacy must never again promise automatic, checkout-address delivery');
   assert.ok(!/href="\/kit-terms"/.test(privacy), 'privacy must not depend on /kit-terms so it can deploy on its own');
   assert.match(terms, /href="\/kit-terms"/);
 });
