@@ -44,6 +44,8 @@
 // rejected with 503 (not silently allowed) -- there is no window where
 // that gate is fake and lets everyone through.
 
+import { handlePublicChat, handlePublicStatus } from "../../../lib/public-kai/gateway.js";
+
 const BACKEND_ORIGIN = "https://api.projectkai.dev";
 
 // A path segment may only be lowercase letters, digits, and hyphens,
@@ -62,7 +64,10 @@ const ROUTES = [
   { method: "GET", pattern: /^system\/status$/, category: "PUBLIC" },
   { method: "GET", pattern: /^control\/status$/, category: "PUBLIC" },
 
-  { method: "POST", pattern: /^chat\/public$/, category: "PUBLIC", rateLimit: "chat", maxBodyBytes: 16 * 1024 },
+  // HOSTED (Part 6/7, 2026-12-14): visitor chat and its readiness are answered by the independently hosted gateway
+  // (lib/public-kai, Workers AI binding `AI`) BEFORE any bridge credential is read -- never the tunnel or the workstation.
+  { method: "POST", pattern: /^chat\/public$/, category: "HOSTED", rateLimit: "chat", maxBodyBytes: 16 * 1024 },
+  { method: "GET", pattern: /^public\/status$/, category: "HOSTED" },
   { method: "POST", pattern: /^leads$/, category: "PUBLIC", rateLimit: "leads", maxBodyBytes: 4 * 1024 },
 
   { method: "POST", pattern: /^control\/start$/, category: "CONTROL" },
@@ -236,6 +241,22 @@ export async function onRequest(context) {
   const route = matchRoute(request.method, subPath);
   if (route === null) return jsonError(404, "route_not_allowed");
   if (route === "method_not_allowed") return jsonError(405, "method_not_allowed");
+
+  if (route.category === "HOSTED") {
+    if (request.method === "GET") return handlePublicStatus(env);
+    const clientKey = request.headers.get("CF-Connecting-IP") || "unknown";
+    if (await isDurablyBlocked(env, route.rateLimit, clientKey)) return jsonError(429, "rate_limited");
+    if (isRateLimited(route.rateLimit, clientKey)) {
+      await recordDurableBlock(env, route.rateLimit, clientKey);
+      return jsonError(429, "rate_limited");
+    }
+    if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+      return jsonError(415, "json_required");
+    }
+    const text = await boundedBody(request, bodyLimitFor(route));
+    if (text === null) return jsonError(413, "request_too_large");
+    return handlePublicChat(new Request(request.url, { method: "POST", headers: request.headers, body: text }), env);
+  }
 
   if (!env.KAI_BRIDGE_API_KEY) {
     return unavailable("KAI_BRIDGE_API_KEY is not set on this Pages project yet.");

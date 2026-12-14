@@ -11,12 +11,11 @@ import Footer from "../components/Footer.astro";
 
 const STARTER_QUESTIONS = [
   "What is Project KAI?",
-  "Give me the latest Project KAI report.",
-  "What is KAI working on right now?",
-  "What has the trading division learned?",
-  "How is the YouTube division progressing?",
-  "What improvements are currently recommended?",
-  "What can KAI do today?",
+  "Who created Project KAI?",
+  "What can you do for my business?",
+  "Help me write a short Python function.",
+  "मुझसे हिंदी में बात करो।",
+  "Ek chhoti motivational kahani sunao.",
 ];
 ---
 
@@ -89,6 +88,7 @@ const STARTER_QUESTIONS = [
             ></textarea>
             <div class="kai-input-actions">
               <button type="button" class="kai-clear-button" id="kai-clear-button">Clear conversation</button>
+              <button type="button" class="kai-clear-button" id="kai-stop-button" hidden>Stop</button>
               <button type="submit" class="primary-button kai-send-button" id="kai-send-button">Send</button>
             </div>
           </form>
@@ -100,9 +100,9 @@ const STARTER_QUESTIONS = [
         <div class="kai-limitations">
           <p class="kai-limitations-title">What this page can and can't do</p>
           <ul>
-            <li><strong>Can:</strong> answer questions grounded in real, verified system evidence -- status, agents, trading research (paper-only), content/YouTube progress, and known pending improvements.</li>
+            <li><strong>Can:</strong> explain Project KAI from its approved public information, hold a normal conversation in English, Hindi or Hinglish, and help with general questions, writing, stories and basic code. It runs on independently hosted AI, so it works even when the founder's own computer is off. When that AI is unavailable it says so and answers in a clearly labelled limited mode.</li>
             <li><strong>Can't:</strong> execute trades, control any desktop, start/stop the system, change risk settings, approve or apply self-upgrades, publish YouTube content, or reveal any PIN, secret, API key, or session token. None of these are reachable from this page, regardless of what is typed.</li>
-            <li>Conversation history is kept only for this browser tab's session and is not reviewed by a person unless you separately contact the team.</li>
+            <li>Privacy: your recent messages are kept in this browser tab only, and Project KAI stores no conversations on a server. To answer, each message (with the recent turns) is sent to Cloudflare Workers AI; Cloudflare's published Workers AI terms say inputs and outputs of standard requests are not retained after the reply and not used for training, with limited safety and legal exceptions. The hosting infrastructure may log request metadata such as time and IP address. Please don't share passwords or sensitive personal data here.</li>
           </ul>
         </div>
       </div>
@@ -237,28 +237,28 @@ const STARTER_QUESTIONS = [
   margin-bottom: 16px;
 }
 
-.kai-message {
+:global(.kai-message) {
   max-width: 85%;
   padding: 12px 14px;
   border-radius: 10px;
   font-size: 14px;
   line-height: 1.65;
 }
-.kai-message p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+:global(.kai-message p) { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-.kai-message--assistant {
+:global(.kai-message--assistant) {
   align-self: flex-start;
   background: rgba(56, 189, 248, 0.08);
   border: 1px solid var(--border);
   color: var(--text-soft);
 }
-.kai-message--user {
+:global(.kai-message--user) {
   align-self: flex-end;
   background: rgba(129, 140, 248, 0.12);
   border: 1px solid rgba(129, 140, 248, 0.3);
   color: var(--text-main);
 }
-.kai-message--system {
+:global(.kai-message--system) {
   align-self: center;
   background: transparent;
   border: 1px dashed var(--border);
@@ -343,7 +343,19 @@ type KaiState = "idle" | "listening" | "thinking" | "working" | "speaking" | "wa
 
 const CONVERSATION_KEY = "kai_public_conversation_id";
 const CHAT_ENDPOINT = "/api/kai/chat/public";
-const STATUS_ENDPOINT = "/api/kai/system/status";
+const STATUS_ENDPOINT = "/api/kai/system/status"; // private owner backend (tunnel) -- shown separately, never gates chat
+const PUBLIC_STATUS_ENDPOINT = "/api/kai/public/status"; // independently hosted public KAI
+const HISTORY_KEY = "kai_public_history";
+const CHAT_TIMEOUT_MS = 45000;
+let inflight: AbortController | null = null;
+
+function loadHistory(): { role: "user" | "assistant"; content: string }[] {
+  try { return JSON.parse(sessionStorage.getItem(HISTORY_KEY) || "[]").slice(-8); } catch { return []; }
+}
+function pushHistory(role: "user" | "assistant", content: string) {
+  const h = loadHistory(); h.push({ role, content: content.slice(0, 2000) });
+  sessionStorage.setItem(HISTORY_KEY, JSON.stringify(h.slice(-8)));
+}
 
 function getConversationId(): string {
   let id = sessionStorage.getItem(CONVERSATION_KEY);
@@ -364,6 +376,7 @@ const input = document.getElementById("kai-input") as HTMLTextAreaElement;
 const sendButton = document.getElementById("kai-send-button") as HTMLButtonElement;
 const clearButton = document.getElementById("kai-clear-button") as HTMLButtonElement;
 const inputNote = document.getElementById("kai-input-note") as HTMLElement;
+const stopButton = document.getElementById("kai-stop-button") as HTMLButtonElement;
 const starterButtons = document.querySelectorAll<HTMLButtonElement>("[data-starter]");
 
 const STATE_LABELS: Record<KaiState, string> = {
@@ -400,28 +413,50 @@ function setConnectionBadge(label: string, tier: "operational" | "development" |
   connectionBadge.className = `status-badge status-${tier}`;
 }
 
+const PUBLIC_MODE_LABELS: Record<string, [string, "operational" | "development" | "planned"]> = {
+  PUBLIC_HOSTED: ["KAI Online", "operational"],
+  PUBLIC_DEGRADED: ["Limited Mode", "development"],
+  USAGE_LIMIT: ["Usage Limit Reached", "development"],
+};
+async function checkPublicStatus() {
+  try {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 10000);
+    const resp = await fetch(PUBLIC_STATUS_ENDPOINT, { method: "GET", signal: ctl.signal });
+    clearTimeout(t);
+    if (!resp.ok) throw new Error(String(resp.status));
+    const data = await resp.json();
+    let [label, tier] = PUBLIC_MODE_LABELS[data?.mode] || ["Service Temporarily Unavailable", "planned"];
+    // "Online" needs evidence: a hosted reply succeeded recently. A configured-but-unproven model shows "Ready".
+    if (data?.mode === "PUBLIC_HOSTED" && !data?.verified_recently) label = "KAI Ready";
+    setConnectionBadge(label, tier);
+    setState(data?.mode === "PUBLIC_HOSTED" ? "idle" : "warning");
+  } catch {
+    setConnectionBadge("Service Temporarily Unavailable", "planned");
+    setState("offline");
+  }
+}
+
 async function checkBackendStatus() {
   try {
     const resp = await fetch(STATUS_ENDPOINT, { method: "GET" });
     if (!resp.ok) throw new Error(`status ${resp.status}`);
     const data = await resp.json();
     const issues = (data?.health_summary?.YELLOW || 0) + (data?.health_summary?.RED || 0);
-    setConnectionBadge(issues > 0 ? `Connected -- ${issues} health item(s) flagged` : "Connected -- systems verified", "operational");
-    setState("idle");
+    void issues; // private backend health is informational only; the public badge comes from checkPublicStatus()
     const pending = Number(data?.pending_self_upgrade_proposals || 0);
     if (pending > 0) {
       upgradeBadge.hidden = false;
       upgradeBadge.querySelector(".status-badge")!.textContent = `${pending} pending self-upgrade proposal(s)`;
     }
   } catch {
-    setConnectionBadge("Backend unavailable", "planned");
-    setState("offline");
+    // Private backend offline: expected when the Founder's workstation is off. Public chat is unaffected.
   }
 }
 
 function setBusy(busy: boolean) {
   sendButton.disabled = busy;
   input.disabled = busy;
+  stopButton.hidden = !busy;
 }
 
 async function sendMessage(message: string) {
@@ -435,11 +470,15 @@ async function sendMessage(message: string) {
   setState("thinking");
 
   try {
+    const history = loadHistory();
+    inflight = new AbortController();
+    const timer = setTimeout(() => inflight?.abort(), CHAT_TIMEOUT_MS);
     const resp = await fetch(CHAT_ENDPOINT, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ message: trimmed, conversation_id: getConversationId() }),
-    });
+      body: JSON.stringify({ message: trimmed, conversation_id: getConversationId(), history }),
+      signal: inflight.signal,
+    }).finally(() => clearTimeout(timer));
 
     if (resp.status === 429) {
       inputNote.textContent = "KAI is getting a lot of messages right now -- please wait a moment and try again.";
@@ -455,21 +494,29 @@ async function sendMessage(message: string) {
     }
 
     const data = await resp.json().catch(() => null);
+    if (resp.ok && data?.status === "limited") {
+      addMessage("system", data.response as string); // labelled limited answer, never shown as full AI
+      setConnectionBadge(...(PUBLIC_MODE_LABELS[data.mode] || ["Limited Mode", "development"]));
+      setState("warning");
+      return;
+    }
     if (!resp.ok || !data || data.status !== "success") {
-      const reason = data?.error === "ollama_unavailable"
-        ? "KAI's local model isn't reachable right now."
-        : "KAI couldn't process that message.";
-      addMessage("system", reason);
+      addMessage("system", "KAI couldn't process that message. Please try again.");
       setState("warning");
       return;
     }
 
+    pushHistory("user", trimmed);
+    pushHistory("assistant", data.response as string);
     addMessage("assistant", data.response as string);
+    setConnectionBadge("KAI Online", "operational");
     setState("idle");
-  } catch {
-    addMessage("system", "Couldn't reach KAI's backend. It may be offline right now -- please try again shortly.");
-    setState("offline");
+  } catch (err) {
+    const aborted = (err as Error)?.name === "AbortError";
+    addMessage("system", aborted ? "Stopped. You can send the message again." : "Couldn't reach KAI right now. Please check your connection and try again.");
+    setState("warning");
   } finally {
+    inflight = null;
     setBusy(false);
     input.focus();
   }
@@ -494,12 +541,16 @@ starterButtons.forEach((button) => {
   });
 });
 
+// Stop ends the visitor's wait. A model request already sent to the provider may still finish (and count) server-side.
+stopButton.addEventListener("click", () => inflight?.abort());
+
 clearButton.addEventListener("click", () => {
   sessionStorage.removeItem(CONVERSATION_KEY);
+  sessionStorage.removeItem(HISTORY_KEY);
   transcript.innerHTML = "";
   addMessage("assistant", "Conversation cleared. Ask me anything about Project KAI.");
   input.focus();
 });
 
-void checkBackendStatus();
+void checkPublicStatus(); // the public page no longer requests the owner's private system status
 </script>

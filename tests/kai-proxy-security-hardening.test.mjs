@@ -139,14 +139,14 @@ test('an upstream 3xx redirect is never followed and the response body is discar
     status: 302,
     body: { cancel: async () => { upstreamBodyCancelled = true; } },
   });
-  const resp = await jsonRequest('chat/public', { body: { conversation_id: 'c1', message: 'hi' } });
+  const resp = await jsonRequest('leads', { headers: { 'CF-Connecting-IP': '198.51.100.71' }, body: { name: 'n', email: 'n@example.com', message: 'hi' } });
   assert.equal(resp.status, 502);
   assert.equal((await resp.json()).error, 'upstream_redirect_denied');
   assert.equal(upstreamBodyCancelled, true);
 });
 
 test('the outgoing fetch always sets redirect: "manual"', async () => {
-  await jsonRequest('chat/public', { body: { conversation_id: 'c1', message: 'hi' } });
+  await jsonRequest('leads', { headers: { 'CF-Connecting-IP': '198.51.100.72' }, body: { name: 'n', email: 'n@example.com', message: 'hi' } });
   assert.equal(calls[0].init.redirect, 'manual');
 });
 

@@ -81,10 +81,15 @@ test('a master-session header is dropped on a public route even if a client actu
   // merely on whether the header happens to be present. Even a client
   // that deliberately attaches X-KAI-Master-Session to a public-chat
   // request never gets it forwarded upstream.
-  await request('chat/public', {
+  // Part 7 (2026-12-14): chat/public is now answered by the hosted gateway and makes no upstream call at all,
+  // so the forwarding check moves to `leads`, a public route that still reaches the backend.
+  await request('leads', {
     method: 'POST',
     headers: { 'X-KAI-Master-Session': 'should-never-forward' },
-    body: { conversation_id: 'c1', message: 'hi' },
+    body: { name: 'n', email: 'n@example.com', message: 'hi' },
   });
   assert.equal(calls[0].init.headers.get('X-KAI-Master-Session'), null);
+  calls.length = 0;
+  await request('chat/public', { method: 'POST', headers: { 'X-KAI-Master-Session': 'x' }, body: { message: 'hi' } });
+  assert.equal(calls.length, 0);
 });
