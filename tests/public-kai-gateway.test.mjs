@@ -5,13 +5,15 @@ import { _resetForTests, validate, systemPrompt, cleanOutput, LIMITS, MODELS } f
 import { KNOWLEDGE } from '../lib/public-kai/knowledge.js';
 
 let fetchCalls;
+let testVisitor = 0;
+let caseIp;
 const originalFetch = globalThis.fetch;
-test.beforeEach(() => { _resetForTests(); fetchCalls = 0; globalThis.fetch = async () => { fetchCalls++; return new Response('{}'); }; });
+test.beforeEach(() => { caseIp = '203.0.113.' + (++testVisitor); _resetForTests(); fetchCalls = 0; globalThis.fetch = async () => { fetchCalls++; return new Response('{}'); }; });
 test.after(() => { globalThis.fetch = originalFetch; });
 
 const ai = (impl) => ({ calls: [], async run(model, input) { this.calls.push({ model, input }); return impl(model, input); } });
 const kv = (start = 0) => { const m = new Map([[`neurons:${new Date().toISOString().slice(0, 10)}`, String(start)]]); return { m, get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); } }; };
-const call = (path, method, body, env, ip = '203.0.113.7') => onRequest({ env, params: { path: path.split('/') },
+const call = (path, method, body, env, ip = caseIp) => onRequest({ env, params: { path: path.split('/') },
   request: new Request('https://projectkai.dev/api/kai/x', { method, headers: { 'content-type': 'application/json', 'CF-Connecting-IP': ip }, ...(method === 'POST' ? { body: JSON.stringify(body) } : {}) }) });
 
 test('hosted success: real-shaped AI reply, no workstation call, no bridge key needed', async () => {
@@ -54,10 +56,10 @@ test('no spend guard -> hosted model never called (cannot create a bill)', async
 test('daily budget reached -> USAGE_LIMIT, model not called; usage is recorded otherwise', async () => {
   const AI = ai(() => ({ response: 'ok' }));
   const full = kv(LIMITS.daily_neuron_budget);
-  const d = await (await call('chat/public', 'POST', { message: 'hi' }, { AI, KAI_PUBLIC_USAGE: full })).json();
+  const d = await (await call('chat/public', 'POST', { message: 'hi' }, { AI, KAI_PUBLIC_USAGE: full, KAI_PUBLIC_AI_FREE_PLAN: 'confirmed' })).json();
   assert.equal(d.mode, 'USAGE_LIMIT'); assert.equal(AI.calls.length, 0);
   const fresh = kv(0);
-  await call('chat/public', 'POST', { message: 'hi' }, { AI, KAI_PUBLIC_USAGE: fresh });
+  await call('chat/public', 'POST', { message: 'hi' }, { AI, KAI_PUBLIC_USAGE: fresh, KAI_PUBLIC_AI_FREE_PLAN: 'confirmed' });
   assert.ok(Number([...fresh.m.values()][0]) > 0);
 });
 test('no AI binding -> limited mode in Hindi when the visitor writes Hindi', async () => {
@@ -134,4 +136,71 @@ test('with every production secret configured, public chat/status still never re
   globalThis.fetch = async (_u, init) => { seen = init.headers.get('X-KAI-Master-Session'); return new Response('{"error":"unauthorized"}', { status: 401 }); };
   assert.equal((await call('master/chat', 'POST', { session_id: 's', message: 'x' }, { ...secrets })).status, 401);
   assert.equal(seen, null);
+});
+
+test('per-model options: gemma runs without hidden reasoning; provider-reported neurons are recorded', async () => {
+  const AI = ai(() => ({ choices: [{ message: { content: 'done' }, finish_reason: 'stop' }], usage: { neurons: 6.15 } }));
+  const store = kv(0);
+  const d = await (await call('chat/public', 'POST', { message: 'hi' }, { AI, KAI_PUBLIC_USAGE: store, KAI_PUBLIC_AI_FREE_PLAN: 'confirmed' })).json();
+  assert.equal(d.status, 'success', JSON.stringify(d));
+  assert.equal(AI.calls.length, 1);
+  assert.deepEqual(AI.calls[0].input.chat_template_kwargs, { enable_thinking: false });
+  assert.equal(AI.calls[0].input.max_completion_tokens, LIMITS.max_output_tokens);
+  assert.equal(AI.calls[0].input.max_tokens, undefined);
+  assert.equal(d.response, 'done'); assert.equal(d.truncated, false); assert.equal(d.neurons, 6.15);
+  assert.equal(Number([...store.m.values()][0]), 7); // ceil(6.15)
+});
+
+test('outer proxy rate limit remains enforced independently of gateway resets', async () => {
+  const env = { AI: ai(() => ({ response: 'ok' })), KAI_PUBLIC_AI_FREE_PLAN: 'confirmed' };
+  const ip = '198.51.100.240';
+  for (let i = 0; i < 12; i++) {
+    _resetForTests();
+    assert.equal((await call('chat/public', 'POST', { message: 'hi' }, env, ip)).status, 200);
+  }
+  _resetForTests();
+  assert.equal((await call('chat/public', 'POST', { message: 'hi' }, env, ip)).status, 429);
+  assert.equal(env.AI.calls.length, 12);
+});
+
+test('KV alone cannot authorize potentially paid inference', async () => {
+  const AI = ai(() => ({ response: 'must not run' }));
+  const d = await (await call('chat/public', 'POST', { message: 'hi' }, { AI, KAI_PUBLIC_USAGE: kv(0) })).json();
+  assert.equal(d.mode, 'PUBLIC_DEGRADED'); assert.equal(d.reason, 'spend_guard_not_configured'); assert.equal(AI.calls.length, 0);
+});
+test('fallback diagnostics contain only fixed categories and total visitor latency', async () => {
+  const AI = ai(async (model) => {
+    if (model === MODELS[0]) { await new Promise(r => setTimeout(r, 20)); throw Object.assign(new Error('PRIVATE_PROVIDER_DETAIL'), { status: 429 }); }
+    return { response: 'fallback complete', usage: { neurons: 2 } };
+  });
+  const d = await (await call('chat/public', 'POST', { message: 'hi' }, { AI, KAI_PUBLIC_AI_FREE_PLAN: 'confirmed' })).json();
+  assert.equal(d.fallback_reason, 'rate_limit'); assert.equal(d.primary, false);
+  assert.equal(d.attempts[0].usage, 'unknown_may_consume'); assert.ok(d.end_to_end_latency_ms >= 15);
+  assert.ok(d.end_to_end_latency_ms >= d.latency_ms); assert.ok(!JSON.stringify(d).includes('PRIVATE_PROVIDER_DETAIL'));
+  assert.equal(d.usage_scope, 'successful_attempt_only_account_total_unknown');
+});
+test('root finish reason and output cap are incomplete, never quality passes', async () => {
+  for (const out of [{ response: 'cut', finish_reason: 'length' }, { response: 'x'.repeat(6001) }]) {
+    const d = await (await call('chat/public', 'POST', { message: 'hi' }, { AI: ai(() => out), KAI_PUBLIC_AI_FREE_PLAN: 'confirmed' })).json();
+    assert.equal(d.truncated, true); assert.equal(d.complete, false);
+  }
+  assert.equal(cleanOutput('<think>private unfinished reasoning'), '');
+});
+test('Llama options preserve max_tokens and unsupported output is classified', async () => {
+  const AI = ai((model) => model === MODELS[0] ? {} : { response: 'done' });
+  const d = await (await call('chat/public', 'POST', { message: 'hi' }, { AI, KAI_PUBLIC_AI_FREE_PLAN: 'confirmed' })).json();
+  assert.equal(AI.calls[1].input.max_tokens, 900); assert.equal(AI.calls[1].input.max_completion_tokens, undefined);
+  assert.equal(d.fallback_reason, 'unsupported_response_shape');
+});
+
+test('diagnostic categories and privacy disclosure are bounded and explicit', async () => {
+  const { classifyFailure } = await import('../lib/public-kai/gateway.js');
+  assert.equal(classifyFailure(new Error('timeout')), 'provider_timeout');
+  assert.equal(classifyFailure(new Error('daily neuron limit exceeded')), 'quota_exhaustion');
+  assert.equal(classifyFailure(new Error('empty_or_invalid_output')), 'invalid_or_empty_output');
+  const { readFileSync } = await import('node:fs');
+  const privacy = readFileSync(new URL('../src/pages/privacy.astro', import.meta.url), 'utf8');
+  assert.match(privacy, /Cloudflare Workers AI/); assert.match(privacy, /do not guarantee zero retention/);
+  const page = readFileSync(new URL('../src/pages/kai.astro', import.meta.url), 'utf8');
+  assert.match(page, /CHAT_TIMEOUT_MS = 60000/); assert.match(page, /if \(data.truncated\)/);
 });

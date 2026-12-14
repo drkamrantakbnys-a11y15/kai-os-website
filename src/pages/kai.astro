@@ -102,7 +102,7 @@ const STARTER_QUESTIONS = [
           <ul>
             <li><strong>Can:</strong> explain Project KAI from its approved public information, hold a normal conversation in English, Hindi or Hinglish, and help with general questions, writing, stories and basic code. It runs on independently hosted AI, so it works even when the founder's own computer is off. When that AI is unavailable it says so and answers in a clearly labelled limited mode.</li>
             <li><strong>Can't:</strong> execute trades, control any desktop, start/stop the system, change risk settings, approve or apply self-upgrades, publish YouTube content, or reveal any PIN, secret, API key, or session token. None of these are reachable from this page, regardless of what is typed.</li>
-            <li>Privacy: your recent messages are kept in this browser tab only, and Project KAI stores no conversations on a server. To answer, each message (with the recent turns) is sent to Cloudflare Workers AI; Cloudflare's published Workers AI terms say inputs and outputs of standard requests are not retained after the reply and not used for training, with limited safety and legal exceptions. The hosting infrastructure may log request metadata such as time and IP address. Please don't share passwords or sensitive personal data here.</li>
+            <li>Privacy: your recent messages are kept in this browser tab only, and Project KAI stores no conversations on a server. To answer, each message (with the recent turns) is sent to Cloudflare Workers AI; Cloudflare processes this data under its published policies; this is not a confidential channel and we do not guarantee zero retention. The hosting infrastructure may log request metadata such as time and IP address. Please don't share passwords or sensitive personal data here.</li>
           </ul>
         </div>
       </div>
@@ -346,7 +346,7 @@ const CHAT_ENDPOINT = "/api/kai/chat/public";
 const STATUS_ENDPOINT = "/api/kai/system/status"; // private owner backend (tunnel) -- shown separately, never gates chat
 const PUBLIC_STATUS_ENDPOINT = "/api/kai/public/status"; // independently hosted public KAI
 const HISTORY_KEY = "kai_public_history";
-const CHAT_TIMEOUT_MS = 45000;
+const CHAT_TIMEOUT_MS = 60000; // two bounded 25s attempts plus transport
 let inflight: AbortController | null = null;
 
 function loadHistory(): { role: "user" | "assistant"; content: string }[] {
@@ -509,6 +509,7 @@ async function sendMessage(message: string) {
     pushHistory("user", trimmed);
     pushHistory("assistant", data.response as string);
     addMessage("assistant", data.response as string);
+    if (data.truncated) addMessage("system", "This response reached its length limit and may be incomplete.");
     setConnectionBadge("KAI Online", "operational");
     setState("idle");
   } catch (err) {
