@@ -1,13 +1,15 @@
 ---
-// Public, real, evidence-grounded conversation with the canonical
-// ProductionAssistantOrchestrator's chat engine (backend_api/kai_chat.py
-// via the new POST /api/chat/public bridge route) -- read/analyze/chat
-// only, no privileged execution of any kind. See
-// PROJECT_KAI_PUBLIC_HUMANOID_CONVERSATION.md for the full design and
-// security boundary this page operates inside.
+// Public conversation through the hosted public gateway and approved public
+// knowledge. No private Administrator chat or execution authority.
 import Layout from "../layouts/Layout.astro";
 import Header from "../components/Header.astro";
 import Footer from "../components/Footer.astro";
+
+// Public source metadata only; never render arbitrary environment values.
+const pagesCommit = process.env.CF_PAGES_COMMIT_SHA ?? "";
+const publicSource = /^[0-9a-f]{40}$/i.test(pagesCommit)
+  ? pagesCommit.slice(0, 12).toLowerCase()
+  : "local-unpromoted";
 
 const STARTER_QUESTIONS = [
   "What is Project KAI?",
@@ -21,7 +23,7 @@ const STARTER_QUESTIONS = [
 
 <Layout
   title="Talk to KAI | Project KAI"
-  description="A real, evidence-grounded public conversation with KAI -- read-only and analysis-only. KAI cannot execute trades, control the desktop, or approve upgrades remotely."
+  description="Chat with Project KAI about approved public information, general questions, writing and basic code. No access to private records or execution controls."
   canonicalPath="/kai"
 >
   <Header />
@@ -31,13 +33,14 @@ const STARTER_QUESTIONS = [
       <div class="container">
         <p class="page-kicker">Public Conversation</p>
         <h1 class="page-title">Talk to KAI.</h1>
+        <p class="page-kicker" id="kai-public-build">Public chat build: public-hosted-v2 · source {publicSource}</p>
         <p class="page-lede">
-          This is a real conversation with Project KAI's canonical assistant, grounded in
-          verified system evidence -- not a scripted demo. It runs in a deliberately
-          low-privilege public mode: KAI can read, analyze, and discuss real system, trading,
-          and content evidence here, but it cannot execute trades, control any desktop, start
-          or stop the system, or approve self-upgrades from this page. See the limitations
-          note below the conversation for the full boundary.
+          Talk with Project KAI's public assistant about its approved public information,
+          general questions, writing, stories and basic code in English, Hindi or Hinglish.
+          Responses use independently hosted AI, with a labelled limited mode when it is
+          unavailable. This chat cannot read private files or live private system, trading
+          or content records, control a desktop, or approve changes. See the limitations
+          and privacy note below before sharing information.
         </p>
       </div>
     </section>
@@ -72,7 +75,7 @@ const STARTER_QUESTIONS = [
         <div class="kai-panel kai-chat-panel">
           <div class="kai-transcript" id="kai-transcript" role="log" aria-live="polite" aria-label="Conversation with KAI">
             <div class="kai-message kai-message--assistant">
-              <p>Hello. I'm KAI. Ask me about Project KAI, what I can do today, or the current state of the trading and content divisions -- I'll answer from verified evidence where it exists, and say so plainly when it doesn't.</p>
+              <p>Hello. I'm KAI, Project KAI's public assistant. Ask about the project's approved public information, general questions, writing, stories or basic code. I cannot access private records or verify live private system activity.</p>
             </div>
           </div>
 
