@@ -32,10 +32,11 @@ test('a master-session header on the request is forwarded upstream', async () =>
   assert.equal(calls[0].init.headers.get('X-KAI-Master-Session'), 'real-session-id');
 });
 
-test('no master-session header on the request means none is forwarded', async () => {
-  await request('master/report');
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].init.headers.get('X-KAI-Master-Session'), null);
+test('no master-session header: answered 401 at the edge, nothing forwarded (2026-12-18)', async () => {
+  const r = await request('master/report');
+  assert.equal(r.status, 401);
+  assert.equal((await r.json()).error, 'session_required');
+  assert.equal(calls.length, 0);
 });
 
 test('the real bridge key and CF-Access headers are still attached for master paths', async () => {

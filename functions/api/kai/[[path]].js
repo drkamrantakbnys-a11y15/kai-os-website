@@ -193,6 +193,18 @@ function unavailable(reason) {
   });
 }
 
+// 2026-12-18: constant-time passphrase comparison. Both values are hashed first so their lengths are equal, then
+// every byte is compared without an early exit (no timing signal about how much of the guess was right).
+async function constantTimeEqual(a, b) {
+  const enc = new TextEncoder();
+  const [ha, hb] = await Promise.all([crypto.subtle.digest("SHA-256", enc.encode(String(a))),
+                                      crypto.subtle.digest("SHA-256", enc.encode(String(b)))]);
+  const x = new Uint8Array(ha), y = new Uint8Array(hb);
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+  return diff === 0;
+}
+
 function jsonError(status, error) {
   return new Response(JSON.stringify({ status: "error", error }), {
     status,
@@ -267,7 +279,7 @@ export async function onRequest(context) {
       return unavailable("KAI_CONTROL_PASSPHRASE is not set -- control actions stay disabled until you choose one.");
     }
     const provided = request.headers.get("X-KAI-Control-Passphrase") || "";
-    if (provided !== env.KAI_CONTROL_PASSPHRASE) {
+    if (!(await constantTimeEqual(provided, env.KAI_CONTROL_PASSPHRASE))) {
       return new Response(JSON.stringify({ error: "unauthorized" }), {
         status: 401,
         headers: { "content-type": "application/json", "cache-control": "no-store" },
@@ -323,6 +335,10 @@ export async function onRequest(context) {
     const masterSessionToken = request.headers.get("X-KAI-Master-Session");
     if (masterSessionToken) {
       upstreamHeaders.set("X-KAI-Master-Session", masterSessionToken);
+    } else if (subPath === "master/report") {
+      // 2026-12-18: no session at all on the owner report -> 401 here instead of a 500 from the upstream.
+      // Narrow on purpose (the audited finding); the backend still makes the real session decision for every route.
+      return jsonError(401, "session_required");
     }
   }
 
