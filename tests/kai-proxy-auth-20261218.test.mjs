@@ -42,7 +42,8 @@ test('public status routes used by /kai and /admin keep working unchanged', asyn
   assert.equal((await req('control/status')).status, 200);
 });
 
-test('public knowledge says it cannot browse or read the latest news', () => {
+test('public knowledge states its real limits: no free browsing, no live market prices (updated 2026-12-19)', () => {
   const text = JSON.stringify(PUBLIC_KNOWLEDGE);
-  assert.match(text, /cannot browse the internet or read today's news/);
+  assert.match(text, /cannot browse the internet freely/);
+  assert.match(text, /no live stock, index, commodity or crypto prices/);
 });

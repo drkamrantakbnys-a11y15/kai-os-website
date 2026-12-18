@@ -35,8 +35,8 @@ const STARTER_QUESTIONS = [
         <h1 class="page-title">Talk to KAI.</h1>
         <p class="page-kicker" id="kai-public-build">Public chat build: public-hosted-v2 · source {publicSource}</p>
         <p class="page-lede">
-          Talk with Project KAI's public assistant about its approved public information,
-          general questions, writing, stories and basic code in English, Hindi or Hinglish.
+          Talk with KAI in your own language: general questions, writing, analysis, code,
+          recent news headlines and currency reference rates with their sources, and Project KAI's public information.
           Responses use independently hosted AI, with a labelled limited mode when it is
           unavailable. This chat cannot read private files or live private system, trading
           or content records, control a desktop, or approve changes. See the limitations
@@ -75,7 +75,7 @@ const STARTER_QUESTIONS = [
         <div class="kai-panel kai-chat-panel">
           <div class="kai-transcript" id="kai-transcript" role="log" aria-live="polite" aria-label="Conversation with KAI">
             <div class="kai-message kai-message--assistant">
-              <p>Hello. I'm KAI, Project KAI's public assistant. Ask about the project's approved public information, general questions, writing, stories or basic code. I cannot access private records or verify live private system activity.</p>
+              <p>Hello, I'm KAI, an AI assistant. Ask me anything: general questions, writing, analysis, code, recent news headlines or currency reference rates (always with sources). I reply in your language. I can't access private records or give live stock prices.</p>
             </div>
           </div>
 
@@ -89,6 +89,19 @@ const STARTER_QUESTIONS = [
               placeholder="Ask KAI something..."
               autocomplete="off"
             ></textarea>
+            <div class="kai-voice-row">
+              <label for="kai-lang" class="kai-small-label">Language</label>
+              <select id="kai-lang" class="kai-select" aria-describedby="kai-lang-hint">
+                <option value="">Auto</option><option value="en">English</option><option value="hi">हिन्दी</option>
+                <option value="hinglish">Hinglish</option><option value="es">Español</option><option value="fr">Français</option>
+                <option value="ar">العربية</option><option value="bn">বাংলা</option><option value="ta">தமிழ்</option>
+              </select>
+              <span id="kai-lang-hint" class="sr-only">Auto follows the language you write in. You can also say "reply in Hindi".</span>
+              <button type="button" id="kai-mic-button" class="kai-clear-button kai-mic" aria-pressed="false" hidden>Hold to talk</button>
+              <label class="kai-small-label"><input type="checkbox" id="kai-autospeak" /> Speak replies</label>
+              <button type="button" id="kai-stop-speech" class="kai-clear-button" hidden>Stop speaking</button>
+            </div>
+            <p class="kai-voice-note" id="kai-voice-note" role="status" aria-live="polite"></p>
             <div class="kai-input-actions">
               <button type="button" class="kai-clear-button" id="kai-clear-button">Clear conversation</button>
               <button type="button" class="kai-clear-button" id="kai-stop-button" hidden>Stop</button>
@@ -103,9 +116,10 @@ const STARTER_QUESTIONS = [
         <div class="kai-limitations">
           <p class="kai-limitations-title">What this page can and can't do</p>
           <ul>
-            <li><strong>Can:</strong> explain Project KAI from its approved public information, hold a normal conversation in English, Hindi or Hinglish, and help with general questions, writing, stories and basic code. It runs on independently hosted AI, so it works even when the founder's own computer is off. When that AI is unavailable it says so and answers in a clearly labelled limited mode.</li>
+            <li><strong>Can:</strong> hold a conversation in your language (English, Hindi and Hinglish tested first; choose one or say "reply in …"), help with general questions, writing, analysis and code, explain Project KAI from its approved public information, and look up recent news headlines (GDELT, Hacker News), Wikipedia background and daily European Central Bank currency reference rates, always with links and dates. When a lookup fails it says it could not verify, rather than guessing. In supporting browsers you can talk to it and have replies read aloud. It runs on independently hosted AI, so it works when the founder's computer is off; when that AI is unavailable it says so and answers in a clearly labelled limited mode.</li>
+            <li><strong>Not available:</strong> live stock, index (Nifty, Sensex), commodity or crypto prices — there is no source licensed for free public display — and free web browsing. Currency rates are daily reference rates, not live prices, and are for information only.</li>
             <li><strong>Can't:</strong> execute trades, control any desktop, start/stop the system, change risk settings, approve or apply self-upgrades, publish YouTube content, or reveal any PIN, secret, API key, or session token. None of these are reachable from this page, regardless of what is typed.</li>
-            <li>Privacy: your recent messages are kept in this browser tab only, and Project KAI stores no conversations on a server. To answer, each message (with the recent turns) is sent to Cloudflare Workers AI; Cloudflare processes this data under its published policies; this is not a confidential channel and we do not guarantee zero retention. The hosting infrastructure may log request metadata such as time and IP address. Please don't share passwords or sensitive personal data here.</li>
+            <li>Privacy: your recent messages are kept in this browser tab only, and Project KAI stores no conversations on a server. To answer, each message (with the recent turns) is sent to Cloudflare Workers AI; Cloudflare processes this data under its published policies; this is not a confidential channel and we do not guarantee zero retention. The hosting infrastructure may log request metadata such as time and IP address. For news, background or currency questions, only the topic words (never your conversation) are sent to the named public source. Voice: the microphone starts only when you press the button and confirm; speech-to-text is done by your browser (Chrome and Edge send the audio to Google or Microsoft for this); KAI receives only the text you send and keeps no recordings. Read-aloud uses your device's own voices. Please don't share passwords or sensitive personal data here.</li>
           </ul>
         </div>
       </div>
@@ -306,6 +320,17 @@ const STARTER_QUESTIONS = [
   color: var(--text-muted);
 }
 .kai-input-note[data-tone="error"] { color: #fbbf24; }
+.kai-voice-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.kai-small-label { font-size: 0.82rem; color: var(--text-muted, #9aa4b2); display: inline-flex; gap: 6px; align-items: center; }
+.kai-select { background: transparent; color: inherit; border: 1px solid var(--border, #334); border-radius: 8px; padding: 4px 8px; }
+.kai-mic[aria-pressed="true"] { color: #f87171; font-weight: 600; }
+.kai-voice-note { font-size: 0.8rem; color: var(--text-muted, #9aa4b2); min-height: 1em; margin: 0; }
+:global(.kai-sources) { margin: 8px 0 0; padding-left: 18px; font-size: 0.8rem; }
+:global(.kai-sources a) { color: var(--primary, #7dd3fc); word-break: break-word; }
+:global(.kai-msg-tools) { display: flex; gap: 10px; margin-top: 6px; }
+:global(.kai-msg-tools button) { background: none; border: 0; color: var(--text-muted, #9aa4b2); cursor: pointer; font-size: 0.78rem; padding: 2px 0; }
+:global(.kai-msg-tools button:hover), :global(.kai-msg-tools button:focus-visible) { color: var(--primary, #7dd3fc); }
+:global(.kai-message pre) { white-space: pre-wrap; overflow-x: auto; }
 
 .kai-limitations {
   margin-top: 28px;
@@ -342,6 +367,7 @@ const STARTER_QUESTIONS = [
 </style>
 
 <script>
+import { toSpeech } from "../../lib/public-kai/speech.js";
 type KaiState = "idle" | "listening" | "thinking" | "working" | "speaking" | "waiting_for_approval" | "warning" | "offline";
 
 const CONVERSATION_KEY = "kai_public_conversation_id";
@@ -349,6 +375,8 @@ const CHAT_ENDPOINT = "/api/kai/chat/public";
 const STATUS_ENDPOINT = "/api/kai/system/status"; // private owner backend (tunnel) -- shown separately, never gates chat
 const PUBLIC_STATUS_ENDPOINT = "/api/kai/public/status"; // independently hosted public KAI
 const HISTORY_KEY = "kai_public_history";
+const LANG_KEY = "kai_public_language"; // last language the server resolved; session only, never sent elsewhere
+const VOICE_CONSENT_KEY = "kai_voice_consent";
 const CHAT_TIMEOUT_MS = 60000; // two bounded 25s attempts plus transport
 let inflight: AbortController | null = null;
 
@@ -401,15 +429,115 @@ function setState(next: KaiState) {
 // Safe by construction: every transcript entry is built with textContent,
 // never innerHTML, so nothing a user types or the model returns can ever
 // be interpreted as markup.
-function addMessage(role: "user" | "assistant" | "system", text: string) {
+type Source = { title?: string; publisher?: string; url?: string; published_at?: string | null; freshness?: string; date_meaning?: string };
+function safeHref(u: unknown): string | null {
+  try { const x = new URL(String(u)); return x.protocol === "https:" || x.protocol === "http:" ? x.toString() : null; } catch { return null; }
+}
+// Code fences are shown as preformatted text; everything else as plain text (textContent only, never innerHTML).
+function renderText(container: HTMLElement, text: string) {
+  const parts = text.split(/```[a-zA-Z0-9_+-]*\n?/);
+  parts.forEach((part, i) => {
+    if (!part) return;
+    const el = document.createElement(i % 2 ? "pre" : "p");
+    if (i % 2) { const code = document.createElement("code"); code.textContent = part.replace(/\n$/, ""); el.appendChild(code); }
+    else el.textContent = part.trim();
+    container.appendChild(el);
+  });
+}
+function addMessage(role: "user" | "assistant" | "system", text: string, sources: Source[] = [], lang = "") {
   const wrapper = document.createElement("div");
   wrapper.className = `kai-message kai-message--${role}`;
-  const p = document.createElement("p");
-  p.textContent = text;
-  wrapper.appendChild(p);
+  renderText(wrapper, text);
+  if (sources.length) {
+    const ol = document.createElement("ol");
+    ol.className = "kai-sources";
+    ol.setAttribute("aria-label", "Sources");
+    for (const s of sources) {
+      const li = document.createElement("li");
+      const href = safeHref(s.url);
+      const a = document.createElement(href ? "a" : "span");
+      a.textContent = s.title || s.url || "source";
+      if (href && a instanceof HTMLAnchorElement) { a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer nofollow"; }
+      li.appendChild(a);
+      const when = s.published_at ? new Date(s.published_at).toLocaleString() : "date unknown";
+      li.appendChild(document.createTextNode(` — ${s.publisher || ""}, ${when}${s.freshness === "outdated" || s.freshness === "dated" ? " (older item)" : ""}`));
+      ol.appendChild(li);
+    }
+    wrapper.appendChild(ol);
+  }
+  if (role === "assistant") {
+    const tools = document.createElement("div");
+    tools.className = "kai-msg-tools";
+    const copy = document.createElement("button"); copy.type = "button"; copy.textContent = "Copy";
+    copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(text); copy.textContent = "Copied"; } catch { copy.textContent = "Copy failed"; } setTimeout(() => (copy.textContent = "Copy"), 1500); });
+    tools.appendChild(copy);
+    if ("speechSynthesis" in window) {
+      const play = document.createElement("button"); play.type = "button"; play.textContent = "Listen";
+      play.addEventListener("click", () => speak(text, lang));
+      tools.appendChild(play);
+    }
+    wrapper.appendChild(tools);
+  }
   transcript.appendChild(wrapper);
   transcript.scrollTop = transcript.scrollHeight;
 }
+
+// ---- Voice (Part 9): push-to-talk, explicit consent, no auto-start, no recordings kept, never listens while speaking ----
+const langSelect = document.getElementById("kai-lang") as HTMLSelectElement;
+const micButton = document.getElementById("kai-mic-button") as HTMLButtonElement;
+const autoSpeak = document.getElementById("kai-autospeak") as HTMLInputElement;
+const stopSpeechButton = document.getElementById("kai-stop-speech") as HTMLButtonElement;
+const voiceNote = document.getElementById("kai-voice-note") as HTMLElement;
+const BCP47: Record<string, string> = { en: "en-IN", hi: "hi-IN", hinglish: "en-IN", es: "es-ES", fr: "fr-FR", ar: "ar-SA", bn: "bn-IN", ta: "ta-IN" };
+const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+let recognition: any = null;
+let listening = false;
+function currentLang(): string { return langSelect.value || sessionStorage.getItem(LANG_KEY) || (navigator.language || "en").split("-")[0]; }
+function stopSpeaking() { if ("speechSynthesis" in window) speechSynthesis.cancel(); stopSpeechButton.hidden = true; if (orb.dataset.state === "speaking") setState("idle"); }
+function speak(text: string, lang = "") {
+  if (!("speechSynthesis" in window)) return;
+  stopListening();
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(toSpeech(text));
+  const tag = BCP47[lang || currentLang()] || navigator.language || "en-US";
+  u.lang = tag;
+  const voice = speechSynthesis.getVoices().find((v) => v.lang === tag) || speechSynthesis.getVoices().find((v) => v.lang.startsWith(tag.split("-")[0]));
+  if (voice) u.voice = voice;
+  u.onstart = () => { stopSpeechButton.hidden = false; micButton.disabled = true; setState("speaking"); };
+  u.onend = u.onerror = () => { stopSpeechButton.hidden = true; micButton.disabled = false; if (orb.dataset.state === "speaking") setState("idle"); };
+  speechSynthesis.speak(u);
+}
+function stopListening() { if (recognition && listening) recognition.stop(); }
+function startListening() {
+  if (!SR || listening) return;
+  if (sessionStorage.getItem(VOICE_CONSENT_KEY) !== "yes") {
+    const ok = window.confirm("Voice input uses your browser's own speech service. In Chrome and Edge your audio is sent to Google or Microsoft to turn it into text. KAI never receives or keeps your audio: only the text you choose to send. Turn on the microphone?");
+    if (!ok) { voiceNote.textContent = "Microphone not used. Typing works as usual."; return; }
+    sessionStorage.setItem(VOICE_CONSENT_KEY, "yes");
+  }
+  stopSpeaking();
+  recognition = new SR();
+  recognition.lang = BCP47[currentLang()] || navigator.language || "en-US";
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  const before = input.value ? input.value + " " : "";
+  recognition.onstart = () => { listening = true; micButton.setAttribute("aria-pressed", "true"); micButton.textContent = "Listening… release or click to stop"; voiceNote.textContent = "Listening. Your words appear in the box for you to check before sending."; setState("listening"); };
+  recognition.onresult = (e: any) => { let t = ""; for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript; input.value = before + t; };
+  recognition.onerror = (e: any) => { voiceNote.textContent = e?.error === "not-allowed" || e?.error === "service-not-allowed" ? "Microphone permission was not given. You can type instead." : e?.error === "no-speech" ? "I didn't hear anything. Try again or type." : "Voice input stopped. You can type instead."; };
+  recognition.onend = () => { listening = false; micButton.setAttribute("aria-pressed", "false"); micButton.textContent = "Hold to talk"; if (orb.dataset.state === "listening") setState("idle"); if (input.value.trim()) { voiceNote.textContent = "Check or edit the text, then press Send."; input.focus(); } };
+  try { recognition.start(); } catch { voiceNote.textContent = "Voice input could not start. You can type instead."; }
+}
+if (SR) {
+  micButton.hidden = false;
+  let pressedAt = 0;
+  micButton.addEventListener("pointerdown", () => { if (listening) { stopListening(); pressedAt = 0; return; } pressedAt = Date.now(); startListening(); });
+  micButton.addEventListener("pointerup", () => { if (pressedAt && Date.now() - pressedAt > 400) stopListening(); });   // hold = talk until release; tap = toggle
+  micButton.addEventListener("keydown", (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); listening ? stopListening() : startListening(); } });
+} else {
+  voiceNote.textContent = "Voice input isn't available in this browser; typing works everywhere.";
+}
+if (!("speechSynthesis" in window)) autoSpeak.disabled = true;
+stopSpeechButton.addEventListener("click", stopSpeaking);
 
 function setConnectionBadge(label: string, tier: "operational" | "development" | "planned") {
   connectionBadge.textContent = label;
@@ -479,7 +607,10 @@ async function sendMessage(message: string) {
     const resp = await fetch(CHAT_ENDPOINT, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ message: trimmed, conversation_id: getConversationId(), history }),
+      body: JSON.stringify({ message: trimmed, conversation_id: getConversationId(), history,
+        ...(langSelect.value ? { language: langSelect.value } : {}),
+        ...(sessionStorage.getItem(LANG_KEY) ? { session_language: sessionStorage.getItem(LANG_KEY) } : {}),
+        ...(/^[A-Za-z]{2,8}([-_][A-Za-z0-9]{1,8})?$/.test(navigator.language || "") ? { browser_language: navigator.language } : {}) }),
       signal: inflight.signal,
     }).finally(() => clearTimeout(timer));
 
@@ -511,7 +642,9 @@ async function sendMessage(message: string) {
 
     pushHistory("user", trimmed);
     pushHistory("assistant", data.response as string);
-    addMessage("assistant", data.response as string);
+    if (typeof data.language === "string") sessionStorage.setItem(LANG_KEY, data.language);
+    addMessage("assistant", data.response as string, Array.isArray(data.sources) ? data.sources : [], data.language || "");
+    if (autoSpeak.checked) speak(data.response as string, data.language || "");
     if (data.truncated) addMessage("system", "This response reached its length limit and may be incomplete.");
     setConnectionBadge("KAI Online", "operational");
     setState("idle");
@@ -551,8 +684,10 @@ stopButton.addEventListener("click", () => inflight?.abort());
 clearButton.addEventListener("click", () => {
   sessionStorage.removeItem(CONVERSATION_KEY);
   sessionStorage.removeItem(HISTORY_KEY);
+  sessionStorage.removeItem(LANG_KEY);
+  stopSpeaking();
   transcript.innerHTML = "";
-  addMessage("assistant", "Conversation cleared. Ask me anything about Project KAI.");
+  addMessage("assistant", "Conversation cleared. Ask me anything.");
   input.focus();
 });
 

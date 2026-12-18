@@ -180,7 +180,7 @@ test('fallback diagnostics contain only fixed categories and total visitor laten
   assert.equal(d.usage_scope, 'successful_attempt_only_account_total_unknown');
 });
 test('root finish reason and output cap are incomplete, never quality passes', async () => {
-  for (const out of [{ response: 'cut', finish_reason: 'length' }, { response: 'x'.repeat(6001) }]) {
+  for (const out of [{ response: 'cut', finish_reason: 'length' }, { response: 'x'.repeat(LIMITS.output_chars + 1) }]) {
     const d = await (await call('chat/public', 'POST', { message: 'hi' }, { AI: ai(() => out), KAI_PUBLIC_AI_FREE_PLAN: 'confirmed' })).json();
     assert.equal(d.truncated, true); assert.equal(d.complete, false);
   }
