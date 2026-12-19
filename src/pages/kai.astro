@@ -592,7 +592,11 @@ async function startListening() {
     recognition.interimResults = true;
     recognition.continuous = false;
     const before = input.value ? input.value + " " : "";
-    recognition.onstart = () => { listening = true; micUi(true); voiceNote.textContent = "Listening… speak now, then click Stop listening (it also stops on its own after a pause)."; setState("listening"); };
+    // Browser speech recognition understands one language setting at a time. Hinglish uses the Hindi (India) recogniser,
+    // which handles Hindi-English mixing far better than the English one; Auto uses the last conversation language.
+    const recName = recognition.lang === "hi-IN" ? "Hindi/Hinglish" : recognition.lang;
+    const hint = !langSelect.value && recognition.lang.startsWith("en") ? " Speaking Hinglish? Choose Hinglish under Language for better recognition." : "";
+    recognition.onstart = () => { listening = true; micUi(true); voiceNote.textContent = `Listening (${recName})… speak now, then click Stop listening (it also stops after a pause).${hint}`; setState("listening"); };
     recognition.onresult = (e: any) => { voiceTurn = true; let t = ""; for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript; input.value = before + t; };
     recognition.onerror = (e: any) => { const [msg, st] = MIC_ERRORS[e?.error] || ["Voice input stopped unexpectedly. You can try again or type.", "warning"]; voiceNote.textContent = msg; setState(st); };
     recognition.onend = () => {

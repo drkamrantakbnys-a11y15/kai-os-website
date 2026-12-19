@@ -51,7 +51,7 @@ test('voice flag: strict boolean, adds short spoken-reply rule', () => {
   assert.equal(validate({ message: 'hi', voice: true }).voice, true);
   assert.equal(validate({ message: 'hi' }).voice, false);
   const p = systemPrompt('hi', [], { intent: { category: 'general' }, voice: true });
-  assert.match(p, /spoken conversation/); assert.match(p, /2 to 4 short/);
+  assert.match(p, /spoken conversation/); assert.match(p, /give it fully/); assert.match(p, /safety information/);
 });
 
 import { handlePublicChat, _resetForTests, MODEL_OPTIONS, MODELS, LIMITS } from '../lib/public-kai/gateway.js';
@@ -74,4 +74,39 @@ test('English still falls back; fallback runs with anti-repetition settings; voi
   assert.equal(r.status, 'success'); assert.equal(r.model, MODELS[1]);
   const o = MODEL_OPTIONS[MODELS[1]](900); assert.equal(o.repetition_penalty, 1.15); assert.equal(o.temperature, 0.4);
   assert.ok(LIMITS.max_output_tokens_voice < LIMITS.max_output_tokens);
+});
+
+// ---- Part 9.4 (2026-12-19): Founder: KAI doesn't understand natural Hinglish / code switching ----
+import { detectMessageLanguage, resolveLanguage } from '../lib/public-kai/language.js';
+test('natural Hinglish and code-switched sentences are recognised as Hinglish', () => {
+  for (const m of ['Yaar, mujhe samajh nahi aa raha ki main ye business kaise start karoon.',
+    'Mere paas budget bahut kam hai, but I want to create a scalable business.',
+    'Achha, agar hum is process ko automate kar dein toh kya problem aa sakti hai?',
+    'Mujhe iska practical solution batao, sirf theory nahi.',
+    'What do you think, kya ye idea genuinely kaam kar sakta hai?',
+    'Pehle meri baat samjho, uske baad solution suggest karo.',
+    'Main ghar se ek chhota cloud kitchen soch raha hoon, North Indian thali.',
+    'Okay, pehle 3 mahine mein main exactly kya karun?']) assert.equal(detectMessageLanguage(m), 'hinglish', m);
+  for (const m of ['Hi, can you help me plan a trip to Goa?', 'The main issue is the database index.', 'So what exactly should I do this week?'])
+    assert.equal(detectMessageLanguage(m), 'en', m);
+});
+test('conversation continuity: Hinglish stays Hinglish; clear English switches; voice Devanagari answered in Hinglish', () => {
+  assert.equal(resolveLanguage({ message: 'ok and then?', previous: 'hinglish' }).code, 'hinglish');
+  assert.equal(resolveLanguage({ message: 'Please explain the difference between TCP and UDP in detail for my exam.', previous: 'hinglish' }).code, 'en');
+  assert.equal(resolveLanguage({ message: 'मुझे बिज़नेस शुरू करना है', previous: 'hinglish', voice: true }).code, 'hinglish');
+  assert.equal(resolveLanguage({ message: 'मुझे बिज़नेस शुरू करना है', previous: 'hinglish' }).code, 'hi');
+  assert.equal(resolveLanguage({ message: 'ok now one line summary in English', previous: 'hinglish' }).code, 'en');
+});
+
+test('retry message names the real cause: timeout, daily allocation, other', async () => {
+  const mk = (msg) => ({ KAI_PUBLIC_AI_FREE_PLAN: 'confirmed', AI: { run: async () => { const e = new Error(msg); if (msg === 'timeout') e.name = 'TimeoutError'; throw e; } } });
+  _resetForTests();
+  let r = await (await handlePublicChat(chatReq({ message: 'Ek idea batao yaar', language: 'hinglish' }), mk('AiError: you have used up your daily free allocation of 10,000 neurons'))).json();
+  assert.equal(r.failure, 'quota_exhaustion'); assert.match(r.response, /free limit/); assert.match(r.response, /5:30/);
+  _resetForTests();
+  r = await (await handlePublicChat(chatReq({ message: 'Ek idea batao yaar', language: 'hinglish' }), mk('timeout'))).json();
+  assert.equal(r.failure, 'provider_timeout'); assert.match(r.response, /time lag gaya/);
+  _resetForTests();
+  r = await (await handlePublicChat(chatReq({ message: 'कोई विचार बताइए', language: 'hi' }), mk('boom'))).json();
+  assert.equal(r.failure, 'provider_error'); assert.match(r.response, /कुछ मिनट बाद/);
 });
