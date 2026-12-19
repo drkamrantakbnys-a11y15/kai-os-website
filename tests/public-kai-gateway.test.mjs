@@ -176,7 +176,7 @@ test('fallback diagnostics contain only fixed categories and total visitor laten
   });
   const d = await (await call('chat/public', 'POST', { message: 'hi' }, { AI, KAI_PUBLIC_AI_FREE_PLAN: 'confirmed' })).json();
   assert.equal(d.fallback_reason, 'rate_limit'); assert.equal(d.primary, false);
-  assert.equal(d.attempts[0].usage, 'unknown_charged_at_reservation');   // Part 9.5: unknown consumption is never zero assert.ok(d.end_to_end_latency_ms >= 15);
+  assert.equal(d.attempts[0].usage.note, 'unknown_charged_at_reservation');   // Part 9.6: structured usage; unknown is never zero assert.ok(d.end_to_end_latency_ms >= 15);
   assert.ok(d.end_to_end_latency_ms >= d.latency_ms); assert.ok(!JSON.stringify(d).includes('PRIVATE_PROVIDER_DETAIL'));
   assert.equal(d.usage_scope, 'successful_attempt_only_account_total_unknown');
 });

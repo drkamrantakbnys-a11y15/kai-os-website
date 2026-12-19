@@ -150,3 +150,91 @@ test('reservation: unknown consumption stays charged; success settles to the rep
   const r = await (await handlePublicChat(chatReq({ message: 'Tell me about the sea', language: 'en' }), near)).json();
   assert.equal(r.reason, 'daily_usage_limit_reached');
 });
+
+// ---- Part 9.6 (2026-12-19): resource-protection audit corrections (all mocked; no AI allocation used) ----
+import { parseUsage, validNeurons, _resetRateLimitsOnly, _governanceState } from '../lib/public-kai/gateway.js';
+const okAI = (neurons = 3.2, delay = 0) => ({ calls: 0, run: async function () { this.calls++; if (delay) await new Promise((r) => setTimeout(r, delay)); return { response: 'fine', usage: { neurons } }; } });
+const req = (ip = '198.51.100.9', msg = 'Tell me about the sea') => chatReq({ message: msg, language: 'en' });
+
+test('usage parsing: absent = 0; malformed, negative, non-finite rejected; reported neurons validated', () => {
+  assert.equal(parseUsage(null), 0); assert.equal(parseUsage('12'), 12);
+  for (const bad of ['abc', '-5', 'NaN', 'Infinity', '', ' ', {}]) assert.throws(() => parseUsage(bad), /usage_malformed/, String(bad));
+  assert.equal(validNeurons(4.5), 4.5);
+  for (const bad of [0, -1, NaN, Infinity, '4', null, undefined]) assert.equal(validNeurons(bad), null, String(bad));
+});
+
+test('(1,2) KV failure or malformed counter: no provider call (fails closed)', async () => {
+  for (const store of [
+    { get: async () => { throw new Error('kv down'); }, put: async () => {} },
+    { get: async () => 'garbage', put: async () => {} },
+    { get: async () => null, put: async () => { throw new Error('kv write limit'); } },
+  ]) {
+    _resetForTests(); const AI = okAI();
+    const r = await (await handlePublicChat(req(), { KAI_PUBLIC_AI_FREE_PLAN: 'confirmed', KAI_PUBLIC_USAGE: store, AI })).json();
+    assert.equal(r.status, 'limited'); assert.equal(r.reason, 'usage_accounting_unavailable'); assert.equal(AI.calls, 0);
+  }
+});
+
+test('(6,7,13) reserve before the request; invalid reported usage keeps the reservation; usage fields distinguished', async () => {
+  _resetForTests();
+  const order = []; const m = new Map();
+  const store = { get: async (k) => m.get(k) ?? null, put: async (k, v) => { order.push('put'); m.set(k, v); } };
+  const AI = { run: async () => { order.push('provider'); return { response: 'fine', usage: { neurons: -7 } }; } };
+  const r = await (await handlePublicChat(req(), { KAI_PUBLIC_AI_FREE_PLAN: 'confirmed', KAI_PUBLIC_USAGE: store, AI })).json();
+  assert.deepEqual(order.slice(0, 2), ['put', 'provider']);
+  const u = r.attempts[0].usage;
+  assert.equal(u.provider_reported, null); assert.equal(u.reserved, LIMITS.reserve_per_call); assert.equal(u.persisted, true); assert.equal(u.settled, false);
+  assert.equal(Number([...m.values()][0]), LIMITS.reserve_per_call);   // stays charged in full
+  assert.equal(r.usage_source, 'unknown_charged_at_reservation'); assert.ok(r.neurons >= LIMITS.reserve_per_call);
+  assert.match(u.reservation_id, /^r/);
+});
+
+test('(8,12) local timeout: the provider call keeps its slot until it settles; reservation stays charged', async () => {
+  _resetForTests();
+  const saved = LIMITS.provider_timeout_ms; LIMITS.provider_timeout_ms = 20;
+  let finish; const slow = new Promise((res) => { finish = res; });
+  const AI = { run: async () => slow };
+  const r = await (await handlePublicChat(chatReq({ message: 'Ek kahani sunao', language: 'hinglish' }), { KAI_PUBLIC_AI_FREE_PLAN: 'confirmed', AI })).json();
+  LIMITS.provider_timeout_ms = saved;
+  assert.equal(r.failure, 'provider_timeout');
+  assert.equal(_governanceState().inflight, 1);          // the abandoned provider call still counts
+  finish({ response: 'late' }); await new Promise((x) => setTimeout(x, 5));
+  assert.equal(_governanceState().inflight, 0);
+});
+
+test('(12) admission is synchronous: the 13th simultaneous request is refused without a provider call', async () => {
+  _resetForTests();
+  let release; const gate = new Promise((r) => { release = r; });
+  const AI = { calls: 0, run: async function () { this.calls++; await gate; return { response: 'ok', usage: { neurons: 1 } }; } };
+  const env = { KAI_PUBLIC_AI_FREE_PLAN: 'confirmed', AI };
+  const pending = Array.from({ length: LIMITS.max_inflight_per_instance + 1 }, (_, i) =>
+    handlePublicChat(new Request('https://x.test/api/kai/chat/public', { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': `203.0.113.${i + 1}` }, body: JSON.stringify({ message: `q${i} about the sea`, language: 'en' }) }), env));
+  await new Promise((r) => setTimeout(r, 10));
+  release();
+  const out = await Promise.all(pending.map(async (p) => (await p).json()));
+  assert.equal(out.filter((d) => d.reason === 'busy').length, 1);
+  assert.equal(AI.calls, LIMITS.max_inflight_per_instance);
+  assert.equal(_governanceState().inflight, 0);
+});
+
+test('(9) settlement uses the reservation date key, not the settle-time date', async () => {
+  _resetForTests();
+  const RealDate = Date; const m = new Map();
+  const store = { get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); } };
+  let flip = false;
+  const AI = { run: async () => { flip = true; return { response: 'fine', usage: { neurons: 2 } }; } };
+  const day1 = new RealDate('2026-12-19T23:59:59Z').getTime(), day2 = new RealDate('2026-12-20T00:00:01Z').getTime();
+  globalThis.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [flip ? day2 : day1])); } static now() { return flip ? day2 : day1; } };
+  try { await handlePublicChat(req(), { KAI_PUBLIC_AI_FREE_PLAN: 'confirmed', KAI_PUBLIC_USAGE: store, AI }); }
+  finally { globalThis.Date = RealDate; }
+  assert.deepEqual([...m.keys()], ['neurons:2026-12-19:preview']); assert.equal(m.get('neurons:2026-12-19:preview'), '2');
+});
+
+test('(11) rate-limit reset for evaluation pacing never clears the quota latch', async () => {
+  _resetForTests();
+  const env = { KAI_PUBLIC_AI_FREE_PLAN: 'confirmed', AI: { calls: 0, run: async function () { this.calls++; throw new Error('used up your daily free allocation'); } } };
+  await handlePublicChat(req(), env);
+  _resetRateLimitsOnly();
+  const r = await (await handlePublicChat(req(), env)).json();
+  assert.equal(r.reason, 'daily_quota_exhausted'); assert.equal(env.AI.calls, 1);
+});
