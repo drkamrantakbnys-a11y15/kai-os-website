@@ -271,6 +271,20 @@ export async function onRequest(context) {
     return handlePublicChat(new Request(request.url, { method: "POST", headers: request.headers, body: text }), env);
   }
 
+  // 2026-12-19 (Part 9.6, Founder decision): anonymous visitors get public-service availability only. The private
+  // backend is not contacted at all (its health, YouTube activity, upgrade proposals and even its reachability stay
+  // private); the full detail needs the control passphrase, exactly as before.
+  if (route.redact === "system_status") {
+    const provided = request.headers.get("X-KAI-Control-Passphrase") || "";
+    const owner = provided && env.KAI_CONTROL_PASSPHRASE && (await constantTimeEqual(provided, env.KAI_CONTROL_PASSPHRASE));
+    if (!owner) {
+      let pub = {};
+      try { pub = await (await handlePublicStatus(env)).json(); } catch { pub = {}; }
+      return new Response(JSON.stringify(publicServiceStatus(pub)), {
+        status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    }
+  }
+
   if (!env.KAI_BRIDGE_API_KEY) {
     return unavailable("KAI_BRIDGE_API_KEY is not set on this Pages project yet.");
   }
@@ -383,6 +397,12 @@ export async function onRequest(context) {
     status: upstreamResponse.status,
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
+}
+
+// Public-service availability only (Part 9.6): nothing about the private backend.
+export function publicServiceStatus(pub) {
+  const mode = typeof pub?.mode === "string" && /^[A-Z_]{1,32}$/.test(pub.mode) ? pub.mode : "UNKNOWN";
+  return { service: "public_kai", available: mode === "PUBLIC_HOSTED", mode, private_detail: "founder_authentication_required" };
 }
 
 // Allow-listed public view of operational status (2026-12-19). Counts, job details, who changed state and pending

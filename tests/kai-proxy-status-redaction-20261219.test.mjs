@@ -22,9 +22,22 @@ test('anonymous control/status: only control_state, no actor, job or runway deci
   assert.deepEqual(d, { control_state: 'PAUSED', detail: 'redacted_without_passphrase' });
 });
 
-test('anonymous system/status: a coarse status and timestamp only, no counts or proposal numbers', async () => {
-  const d = await (await req('system/status')).json();
-  assert.deepEqual(d, { status: 'degraded', last_verified: '2026-12-19T06:22:43Z', detail: 'redacted_without_passphrase' });
+test('anonymous system/status (Part 9.6): public-service availability only; the private backend is never contacted', async () => {
+  for (const headers of [{}, { 'X-KAI-Control-Passphrase': 'nope' }]) {
+    calls = [];
+    const d = await (await req('system/status', { headers })).json();
+    assert.deepEqual(Object.keys(d).sort(), ['available', 'mode', 'private_detail', 'service']);
+    assert.equal(d.service, 'public_kai'); assert.equal(d.private_detail, 'founder_authentication_required');
+    assert.equal(calls.length, 0);
+    const text = JSON.stringify(d);
+    for (const leak of ['health', 'RED', 'youtube', 'proposal', 'last_verified', 'degraded']) assert.ok(!text.includes(leak), leak);
+  }
+});
+
+test('owner with the control passphrase still gets full system/status detail from the backend', async () => {
+  calls = [];
+  const d = await (await req('system/status', { headers: { 'X-KAI-Control-Passphrase': 'correct horse battery staple' } })).json();
+  assert.equal(d.pending_self_upgrade_proposals, 6); assert.equal(d.health_summary.RED, 2); assert.equal(calls.length, 1);
 });
 
 test('owner with the control passphrase still sees full detail; a wrong passphrase gets the redacted view', async () => {
