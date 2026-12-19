@@ -238,3 +238,18 @@ test('(11) rate-limit reset for evaluation pacing never clears the quota latch',
   const r = await (await handlePublicChat(req(), env)).json();
   assert.equal(r.reason, 'daily_quota_exhausted'); assert.equal(env.AI.calls, 1);
 });
+
+// ---- Part 9.6: recognition language is separate from reply language (static page checks; no inference) ----
+test('page: separate "Listen in" recogniser control, session-only, never sent to the server, no IP inference', () => {
+  const page = readFileSync(new URL('../src/pages/kai.astro', import.meta.url), 'utf8');
+  assert.match(page, /id="kai-listen-lang"/);
+  assert.match(page, />Reply language</);
+  assert.match(page, /<option value="hi-IN">Hindi \/ Hinglish<\/option>/);
+  assert.match(page, /recognition\.lang = recognitionLang\(\);/);
+  assert.match(page, /listenSelect\.value \|\| BCP47\[currentLang\(\)\]/);
+  assert.match(page, /sessionStorage\.setItem\(LISTEN_KEY/);
+  assert.doesNotMatch(page, /localStorage\.setItem\(LISTEN_KEY/);
+  const body = page.slice(page.indexOf('JSON.stringify({', page.indexOf('chat/public')));
+  assert.doesNotMatch(body.slice(0, 600), /LISTEN_KEY|listenSelect/);   // the listening choice is not part of the request
+  assert.doesNotMatch(page, /cf-ipcountry|ipcountry|geoip|request\.cf\.country/i);
+});

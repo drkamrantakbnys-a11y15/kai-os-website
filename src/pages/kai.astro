@@ -90,13 +90,21 @@ const STARTER_QUESTIONS = [
               autocomplete="off"
             ></textarea>
             <div class="kai-voice-row">
-              <label for="kai-lang" class="kai-small-label">Language</label>
+              <label for="kai-lang" class="kai-small-label">Reply language</label>
               <select id="kai-lang" class="kai-select" aria-describedby="kai-lang-hint">
                 <option value="">Auto</option><option value="en">English</option><option value="hi">हिन्दी</option>
                 <option value="hinglish">Hinglish</option><option value="es">Español</option><option value="fr">Français</option>
                 <option value="ar">العربية</option><option value="ur">اردو</option><option value="bn">বাংলা</option><option value="ta">தமிழ்</option>
               </select>
               <span id="kai-lang-hint" class="sr-only">Auto follows the language you write in. You can also say "reply in Hindi".</span>
+              <label for="kai-listen-lang" id="kai-listen-label" class="kai-small-label" hidden>Listen in</label>
+              <select id="kai-listen-lang" class="kai-select" aria-describedby="kai-listen-hint" hidden>
+                <option value="">Same as reply</option><option value="en-IN">English (India)</option><option value="en-US">English (US)</option>
+                <option value="en-GB">English (UK)</option><option value="hi-IN">Hindi / Hinglish</option><option value="ur-PK">Urdu</option>
+                <option value="bn-IN">Bengali</option><option value="ta-IN">Tamil</option><option value="es-ES">Spanish</option>
+                <option value="fr-FR">French</option><option value="ar-SA">Arabic</option>
+              </select>
+              <span id="kai-listen-hint" class="sr-only">The language your browser listens for when you speak. It does not change the reply language. Mixing Hindi and English? Hindi / Hinglish usually understands both.</span>
               <button type="button" id="kai-mic-button" class="kai-clear-button kai-mic" aria-pressed="false" hidden>🎤 Speak</button>
               <label class="kai-small-label"><input type="checkbox" id="kai-autospeak" /> Speak replies</label>
               <button type="button" id="kai-stop-speech" class="kai-clear-button" hidden>Stop speaking</button>
@@ -493,6 +501,8 @@ function addMessage(role: "user" | "assistant" | "system", text: string, sources
 // (microphone=()) disabled the microphone for every page, so the browser refused before any prompt. /kai now allows
 // microphone=(self) (public/_headers). Errors below name the real cause instead of one generic message.
 const langSelect = document.getElementById("kai-lang") as HTMLSelectElement;
+const listenSelect = document.getElementById("kai-listen-lang") as HTMLSelectElement;
+const LISTEN_KEY = "kai_public_listen_language"; // visitor's own choice of recognition language; session only, never sent to KAI
 const micButton = document.getElementById("kai-mic-button") as HTMLButtonElement;
 const autoSpeak = document.getElementById("kai-autospeak") as HTMLInputElement;
 const stopSpeechButton = document.getElementById("kai-stop-speech") as HTMLButtonElement;
@@ -504,6 +514,10 @@ let listening = false;
 let starting = false;
 let voiceTurn = false;   // set when the current message came from the microphone: the reply is then short and spoken
 const MIC_LABEL = "🎤 Speak";
+// Recognition language is chosen separately from the reply language (Part 9.6): browser recognisers understand one
+// language setting at a time, and code-switched Hindi-English is recognised best by hi-IN even when the visitor wants
+// Roman Hinglish or English replies. Never inferred from IP address, region or nationality.
+function recognitionLang(): string { return listenSelect.value || BCP47[currentLang()] || navigator.language || "en-US"; }
 function currentLang(): string { return langSelect.value || sessionStorage.getItem(LANG_KEY) || (navigator.language || "en").split("-")[0]; }
 function stopSpeaking(interrupted = false) {
   if ("speechSynthesis" in window) speechSynthesis.cancel();
@@ -588,14 +602,14 @@ async function startListening() {
     }
     stopSpeaking(true);
     recognition = new SR();
-    recognition.lang = BCP47[currentLang()] || navigator.language || "en-US";
+    recognition.lang = recognitionLang();
     recognition.interimResults = true;
     recognition.continuous = false;
     const before = input.value ? input.value + " " : "";
     // Browser speech recognition understands one language setting at a time. Hinglish uses the Hindi (India) recogniser,
     // which handles Hindi-English mixing far better than the English one; Auto uses the last conversation language.
     const recName = recognition.lang === "hi-IN" ? "Hindi/Hinglish" : recognition.lang;
-    const hint = !langSelect.value && recognition.lang.startsWith("en") ? " Speaking Hinglish? Choose Hinglish under Language for better recognition." : "";
+    const hint = !listenSelect.value && recognition.lang.startsWith("en") ? " Mixing Hindi and English? Choose Hindi / Hinglish under Listen in for better recognition." : "";
     recognition.onstart = () => { listening = true; micUi(true); voiceNote.textContent = `Listening (${recName})… speak now, then click Stop listening (it also stops after a pause).${hint}`; setState("listening"); };
     recognition.onresult = (e: any) => { voiceTurn = true; let t = ""; for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript; input.value = before + t; };
     recognition.onerror = (e: any) => { const [msg, st] = MIC_ERRORS[e?.error] || ["Voice input stopped unexpectedly. You can try again or type.", "warning"]; voiceNote.textContent = msg; setState(st); };
@@ -609,6 +623,13 @@ async function startListening() {
   finally { starting = false; }
 }
 if (SR) {
+  listenSelect.hidden = false; (document.getElementById("kai-listen-label") as HTMLElement).hidden = false;
+  const savedListen = sessionStorage.getItem(LISTEN_KEY);
+  if (savedListen && [...listenSelect.options].some((o) => o.value === savedListen)) listenSelect.value = savedListen;
+  listenSelect.addEventListener("change", () => {
+    if (listenSelect.value) sessionStorage.setItem(LISTEN_KEY, listenSelect.value); else sessionStorage.removeItem(LISTEN_KEY);
+    voiceNote.textContent = listenSelect.value ? `Listening language set to ${listenSelect.selectedOptions[0].textContent}. Replies still follow Reply language.` : "Listening follows the reply language.";
+  });
   micButton.hidden = false; micUi(false);
   micButton.addEventListener("click", () => { listening ? stopListening() : startListening(); });   // one click starts, one click stops
 } else {
@@ -768,7 +789,7 @@ stopButton.addEventListener("click", () => inflight?.abort());
 clearButton.addEventListener("click", () => {
   sessionStorage.removeItem(CONVERSATION_KEY);
   sessionStorage.removeItem(HISTORY_KEY);
-  sessionStorage.removeItem(LANG_KEY);
+  sessionStorage.removeItem(LANG_KEY); sessionStorage.removeItem(LISTEN_KEY); listenSelect.value = "";
   stopSpeaking();
   transcript.innerHTML = "";
   addMessage("assistant", "Conversation cleared. Ask me anything.");
