@@ -61,8 +61,9 @@ const ID_SEGMENT = "[a-z0-9-]{1,100}"; // covers both uuid4 lead_id and kebab-ca
 // headers/limits apply (see categorize() and bodyLimitFor() below).
 const ROUTES = [
   { method: "GET", pattern: /^health$/, category: "PUBLIC" },
-  { method: "GET", pattern: /^system\/status$/, category: "PUBLIC" },
-  { method: "GET", pattern: /^control\/status$/, category: "PUBLIC" },
+  // 2026-12-19 (Part 9.1): anonymous callers get an allow-listed summary; full detail needs the control passphrase.
+  { method: "GET", pattern: /^system\/status$/, category: "PUBLIC", redact: "system_status" },
+  { method: "GET", pattern: /^control\/status$/, category: "PUBLIC", redact: "control_status" },
 
   // HOSTED (Part 6/7, 2026-12-14): visitor chat and its readiness are answered by the independently hosted gateway
   // (lib/public-kai, Workers AI binding `AI`) BEFORE any bridge credential is read -- never the tunnel or the workstation.
@@ -335,9 +336,9 @@ export async function onRequest(context) {
     const masterSessionToken = request.headers.get("X-KAI-Master-Session");
     if (masterSessionToken) {
       upstreamHeaders.set("X-KAI-Master-Session", masterSessionToken);
-    } else if (subPath === "master/report") {
-      // 2026-12-18: no session at all on the owner report -> 401 here instead of a 500 from the upstream.
-      // Narrow on purpose (the audited finding); the backend still makes the real session decision for every route.
+    } else if (subPath !== "master/login") {
+      // 2026-12-18: master/report; widened 2026-12-19 (Part 9.1) to every owner route except login: no session at all
+      // -> 401 here instead of the backend's 500. The backend still makes the real session decision for every route.
       return jsonError(401, "session_required");
     }
   }
@@ -367,8 +368,32 @@ export async function onRequest(context) {
     return jsonError(502, "upstream_redirect_denied");
   }
 
+  if (route.redact && upstreamResponse.ok) {
+    const provided = request.headers.get("X-KAI-Control-Passphrase") || "";
+    const owner = provided && env.KAI_CONTROL_PASSPHRASE && (await constantTimeEqual(provided, env.KAI_CONTROL_PASSPHRASE));
+    if (!owner) {
+      let data = {};
+      try { data = await upstreamResponse.json(); } catch { data = {}; }
+      return new Response(JSON.stringify(redactStatus(route.redact, data)), {
+        status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    }
+  }
+
   return new Response(upstreamResponse.body, {
     status: upstreamResponse.status,
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
+}
+
+// Allow-listed public view of operational status (2026-12-19). Counts, job details, who changed state and pending
+// proposal numbers are owner information: they are returned only with the control passphrase.
+export function redactStatus(kind, data) {
+  if (kind === "control_status") {
+    const state = typeof data?.control_state === "string" && /^[A-Z_]{1,32}$/.test(data.control_state) ? data.control_state : "UNKNOWN";
+    return { control_state: state, detail: "redacted_without_passphrase" };
+  }
+  const h = data?.health_summary || {};
+  const status = Number(h.RED) > 0 ? "degraded" : Number(h.YELLOW) > 0 ? "partly_degraded" : Object.keys(h).length ? "ok" : "unknown";
+  return { status, last_verified: typeof data?.last_verified === "string" ? data.last_verified.slice(0, 40) : null,
+           detail: "redacted_without_passphrase" };
 }

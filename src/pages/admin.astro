@@ -111,7 +111,7 @@ import { isBackendConfigured } from "../lib/supabase.js";
       liveIndicator.textContent = "Checking connection...";
       liveIndicator.className = "kai-control-live-indicator";
       try {
-        const resp = await fetch("/api/kai/control/status");
+        const resp = await fetch("/api/kai/control/status", { headers: passphraseHeaders() });
         if (resp.status === 503) {
           const body = await resp.json();
           liveIndicator.textContent = `OFFLINE -- ${body.reason}`;
@@ -129,12 +129,19 @@ import { isBackendConfigured } from "../lib/supabase.js";
         liveIndicator.textContent = `LIVE -- state: ${data.control_state}`;
         liveIndicator.className = `kai-control-live-indicator kai-control-live kai-state-${(data.control_state || "").toLowerCase()}`;
         statusGrid.hidden = false;
-        statusGrid.innerHTML = `
-          <div class="admin-stat"><strong>${data.control_state ?? "?"}</strong><span>Control State</span></div>
-          <div class="admin-stat"><strong>${data.last_state_change_by ?? "n/a"}</strong><span>Changed By</span></div>
-          <div class="admin-stat"><strong>${data.runway_decision ?? "none"}</strong><span>Runway Decision</span></div>
-          <div class="admin-stat"><strong>${data.current_job ? data.current_job.topic_id : "idle"}</strong><span>Current Job</span></div>
-        `;
+        // 2026-12-19: built with textContent (backend values are never parsed as HTML). Without the passphrase the
+        // proxy returns only control_state; type the passphrase and press Refresh to see the details.
+        const redacted = data.detail === "redacted_without_passphrase";
+        const stats = [[data.control_state ?? "?", "Control State"],
+          [redacted ? "enter passphrase" : (data.last_state_change_by ?? "n/a"), "Changed By"],
+          [redacted ? "enter passphrase" : (data.runway_decision ?? "none"), "Runway Decision"],
+          [redacted ? "enter passphrase" : (data.current_job ? data.current_job.topic_id : "idle"), "Current Job"]];
+        statusGrid.replaceChildren(...stats.map(([value, label]) => {
+          const div = document.createElement("div"); div.className = "admin-stat";
+          const strong = document.createElement("strong"); strong.textContent = String(value);
+          const span = document.createElement("span"); span.textContent = label;
+          div.append(strong, span); return div;
+        }));
       } catch (err) {
         liveIndicator.textContent = "OFFLINE -- could not reach the Pages Function.";
         liveIndicator.className = "kai-control-live-indicator kai-control-offline";
@@ -410,7 +417,7 @@ import { isBackendConfigured } from "../lib/supabase.js";
   margin-bottom: 28px;
 }
 
-.admin-stat {
+:global(.admin-stat) {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -422,12 +429,12 @@ import { isBackendConfigured } from "../lib/supabase.js";
   text-align: center;
 }
 
-.admin-stat strong {
+:global(.admin-stat strong) {
   color: var(--primary);
   font-size: 20px;
 }
 
-.admin-stat span {
+:global(.admin-stat span) {
   color: var(--text-muted);
   font-size: 10.5px;
   font-weight: 700;

@@ -129,7 +129,7 @@ test('a body right at the route-specific byte limit is accepted, proving the lim
   // /master/chat, proving maxBodyBytes is read per-route, not from one
   // shared constant.
   const message = 'x'.repeat(4800);
-  const resp = await jsonRequest('master/chat', { body: { session_id: 's', message } });
+  const resp = await jsonRequest('master/chat', { body: { session_id: 's', message }, headers: { 'X-KAI-Master-Session': 's' } });   // session needed since 2026-12-19
   assert.equal(resp.status, 200);
 });
 

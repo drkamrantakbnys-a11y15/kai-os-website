@@ -494,18 +494,43 @@ let recognition: any = null;
 let listening = false;
 function currentLang(): string { return langSelect.value || sessionStorage.getItem(LANG_KEY) || (navigator.language || "en").split("-")[0]; }
 function stopSpeaking() { if ("speechSynthesis" in window) speechSynthesis.cancel(); stopSpeechButton.hidden = true; if (orb.dataset.state === "speaking") setState("idle"); }
+// 2026-12-19 (Part 9.1): voices load asynchronously; long utterances are cut off by some browsers, so speech is queued
+// in sentence-sized chunks; a language with no installed voice is not read with a wrong-language voice.
+let voices: SpeechSynthesisVoice[] = [];
+function loadVoices() { if ("speechSynthesis" in window) voices = speechSynthesis.getVoices(); }
+if ("speechSynthesis" in window) { loadVoices(); speechSynthesis.addEventListener?.("voiceschanged", loadVoices); }
+function pickVoice(tag: string): SpeechSynthesisVoice | null {
+  if (!voices.length) loadVoices();
+  const base = tag.split("-")[0];
+  return voices.find((v) => v.lang === tag) || voices.find((v) => v.lang.replace("_", "-").startsWith(base + "-")) || voices.find((v) => v.lang === base) || null;
+}
+function chunks(text: string, max = 220): string[] {
+  const parts = text.split(/(?<=[.!?।])\s+/); const out: string[] = []; let cur = "";
+  for (const p of parts) { if ((cur + " " + p).trim().length > max && cur) { out.push(cur.trim()); cur = p; } else cur = (cur + " " + p).trim(); }
+  if (cur) out.push(cur);
+  return out.flatMap((c) => c.length > max * 1.5 ? c.match(new RegExp(`.{1,${max}}(\\s|$)`, "g")) || [c] : [c]);
+}
 function speak(text: string, lang = "") {
   if (!("speechSynthesis" in window)) return;
   stopListening();
   speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(toSpeech(text));
-  const tag = BCP47[lang || currentLang()] || navigator.language || "en-US";
-  u.lang = tag;
-  const voice = speechSynthesis.getVoices().find((v) => v.lang === tag) || speechSynthesis.getVoices().find((v) => v.lang.startsWith(tag.split("-")[0]));
-  if (voice) u.voice = voice;
-  u.onstart = () => { stopSpeechButton.hidden = false; micButton.disabled = true; setState("speaking"); };
-  u.onend = u.onerror = () => { stopSpeechButton.hidden = true; micButton.disabled = false; if (orb.dataset.state === "speaking") setState("idle"); };
-  speechSynthesis.speak(u);
+  const code = lang || currentLang();
+  const tag = BCP47[code] || navigator.language || "en-US";
+  const voice = pickVoice(tag) || (code === "hinglish" || code === "en" ? pickVoice("en-US") : null);
+  if (!voice && voices.length) {
+    voiceNote.textContent = `This device has no ${langSelect.querySelector(`option[value="${code}"]`)?.textContent || code} voice installed, so the reply isn't read aloud. You can add one in your system's speech settings.`;
+    return;
+  }
+  const pieces = chunks(toSpeech(text));
+  pieces.forEach((piece, i) => {
+    const u = new SpeechSynthesisUtterance(piece);
+    u.lang = voice?.lang || tag;
+    if (voice) u.voice = voice;
+    if (i === 0) u.onstart = () => { stopSpeechButton.hidden = false; micButton.disabled = true; setState("speaking"); };
+    if (i === pieces.length - 1) u.onend = () => { stopSpeechButton.hidden = true; micButton.disabled = false; if (orb.dataset.state === "speaking") setState("idle"); };
+    u.onerror = () => { stopSpeechButton.hidden = true; micButton.disabled = false; if (orb.dataset.state === "speaking") setState("idle"); };
+    speechSynthesis.speak(u);
+  });
 }
 function stopListening() { if (recognition && listening) recognition.stop(); }
 function startListening() {
@@ -537,6 +562,8 @@ if (SR) {
   voiceNote.textContent = "Voice input isn't available in this browser; typing works everywhere.";
 }
 if (!("speechSynthesis" in window)) autoSpeak.disabled = true;
+autoSpeak.checked = sessionStorage.getItem("kai_autospeak") === "1";
+autoSpeak.addEventListener("change", () => sessionStorage.setItem("kai_autospeak", autoSpeak.checked ? "1" : "0"));
 stopSpeechButton.addEventListener("click", stopSpeaking);
 
 function setConnectionBadge(label: string, tier: "operational" | "development" | "planned") {
@@ -595,6 +622,8 @@ async function sendMessage(message: string) {
   if (!trimmed) return;
   inputNote.textContent = "";
   inputNote.removeAttribute("data-tone");
+  stopSpeaking();
+  stopListening();
   addMessage("user", trimmed);
   input.value = "";
   setBusy(true);
