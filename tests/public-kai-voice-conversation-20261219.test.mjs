@@ -110,3 +110,43 @@ test('retry message names the real cause: timeout, daily allocation, other', asy
   r = await (await handlePublicChat(chatReq({ message: 'कोई विचार बताइए', language: 'hi' }), mk('boom'))).json();
   assert.equal(r.failure, 'provider_error'); assert.match(r.response, /कुछ मिनट बाद/);
 });
+
+// ---- Part 9.5 (2026-12-19): account-wide AI usage governance ----
+import { budgetPartition, spendGuard } from '../lib/public-kai/gateway.js';
+const kvStore = (init = {}) => { const m = new Map(Object.entries(init)); return { m, get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); } }; };
+const day = () => `neurons:${new Date().toISOString().slice(0, 10)}`;
+
+test('budget partitions: projectkai.dev is production (8000); previews and local are the 1000 test budget', async () => {
+  assert.equal(budgetPartition('projectkai.dev'), 'production'); assert.equal(budgetPartition('www.projectkai.dev'), 'production');
+  assert.equal(budgetPartition('4281f974.kai-os-website.pages.dev'), 'preview'); assert.equal(budgetPartition('local.test'), 'preview');
+  assert.equal(LIMITS.budget_production + LIMITS.budget_preview + LIMITS.emergency_reserve, 10000);
+  const store = kvStore({ [`${day()}:preview`]: '1000' });
+  assert.equal((await spendGuard({ KAI_PUBLIC_AI_FREE_PLAN: 'confirmed', KAI_PUBLIC_USAGE: store }, 'preview')).reason, 'daily_usage_limit_reached');
+  assert.equal((await spendGuard({ KAI_PUBLIC_AI_FREE_PLAN: 'confirmed', KAI_PUBLIC_USAGE: store }, 'production')).ok, true);
+});
+
+test('quota exhaustion: no fallback attempt, latch blocks later calls, accurate message in the visitor language', async () => {
+  _resetForTests();
+  const calls = [];
+  const env = { KAI_PUBLIC_AI_FREE_PLAN: 'confirmed', AI: { run: async (m) => { calls.push(m); throw new Error('AiError: you have used up your daily free allocation of 10,000 neurons'); } } };
+  let r = await (await handlePublicChat(chatReq({ message: 'Tell me a joke', language: 'en' }), env)).json();
+  assert.equal(r.reason, 'daily_quota_exhausted'); assert.equal(calls.length, 1); assert.match(r.response, /free usage limit/);
+  r = await (await handlePublicChat(chatReq({ message: 'Ek joke sunao', language: 'hinglish' }), env)).json();
+  assert.equal(r.reason, 'daily_quota_exhausted'); assert.equal(calls.length, 1); assert.match(r.response, /free limit/);
+});
+
+test('reservation: unknown consumption stays charged; success settles to the reported amount; over-budget call refused', async () => {
+  _resetForTests();
+  const store = kvStore();
+  const fail = { KAI_PUBLIC_AI_FREE_PLAN: 'confirmed', KAI_PUBLIC_USAGE: store, AI: { run: async () => { throw new Error('boom'); } } };
+  await handlePublicChat(chatReq({ message: 'Tell me about the sea', language: 'en' }), fail);
+  assert.equal(Number(store.m.get(`${day()}:preview`)), 2 * LIMITS.reserve_per_call);   // primary + fallback, both unknown
+  _resetForTests();
+  const ok = { KAI_PUBLIC_AI_FREE_PLAN: 'confirmed', KAI_PUBLIC_USAGE: kvStore(), AI: { run: async () => ({ response: 'fine', usage: { neurons: 4.2 } }) } };
+  await handlePublicChat(chatReq({ message: 'Tell me about the sea', language: 'en' }), ok);
+  assert.equal(Number(ok.KAI_PUBLIC_USAGE.m.get(`${day()}:preview`)), 5);
+  _resetForTests();
+  const near = { KAI_PUBLIC_AI_FREE_PLAN: 'confirmed', KAI_PUBLIC_USAGE: kvStore({ [`${day()}:preview`]: String(LIMITS.budget_preview - 10) }), AI: { run: async () => { throw new Error('must not run'); } } };
+  const r = await (await handlePublicChat(chatReq({ message: 'Tell me about the sea', language: 'en' }), near)).json();
+  assert.equal(r.reason, 'daily_usage_limit_reached');
+});

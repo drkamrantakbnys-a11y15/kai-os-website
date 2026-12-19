@@ -12,7 +12,8 @@ test.beforeEach(() => { caseIp = '203.0.113.' + (++testVisitor); _resetForTests(
 test.after(() => { globalThis.fetch = originalFetch; });
 
 const ai = (impl) => ({ calls: [], async run(model, input) { this.calls.push({ model, input }); return impl(model, input); } });
-const kv = (start = 0) => { const m = new Map([[`neurons:${new Date().toISOString().slice(0, 10)}`, String(start)]]); return { m, get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); } }; };
+// Part 9.5: usage keys are per budget partition; these tests call projectkai.dev, so the production partition.
+const kv = (start = 0) => { const m = new Map([[`neurons:${new Date().toISOString().slice(0, 10)}:production`, String(start)]]); return { m, get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); } }; };
 const call = (path, method, body, env, ip = caseIp) => onRequest({ env, params: { path: path.split('/') },
   request: new Request('https://projectkai.dev/api/kai/x', { method, headers: { 'content-type': 'application/json', 'CF-Connecting-IP': ip }, ...(method === 'POST' ? { body: JSON.stringify(body) } : {}) }) });
 
@@ -55,7 +56,7 @@ test('no spend guard -> hosted model never called (cannot create a bill)', async
 });
 test('daily budget reached -> USAGE_LIMIT, model not called; usage is recorded otherwise', async () => {
   const AI = ai(() => ({ response: 'ok' }));
-  const full = kv(LIMITS.daily_neuron_budget);
+  const full = kv(LIMITS.budget_production);
   const d = await (await call('chat/public', 'POST', { message: 'hi' }, { AI, KAI_PUBLIC_USAGE: full, KAI_PUBLIC_AI_FREE_PLAN: 'confirmed' })).json();
   assert.equal(d.mode, 'USAGE_LIMIT'); assert.equal(AI.calls.length, 0);
   const fresh = kv(0);
@@ -175,7 +176,7 @@ test('fallback diagnostics contain only fixed categories and total visitor laten
   });
   const d = await (await call('chat/public', 'POST', { message: 'hi' }, { AI, KAI_PUBLIC_AI_FREE_PLAN: 'confirmed' })).json();
   assert.equal(d.fallback_reason, 'rate_limit'); assert.equal(d.primary, false);
-  assert.equal(d.attempts[0].usage, 'unknown_may_consume'); assert.ok(d.end_to_end_latency_ms >= 15);
+  assert.equal(d.attempts[0].usage, 'unknown_charged_at_reservation');   // Part 9.5: unknown consumption is never zero assert.ok(d.end_to_end_latency_ms >= 15);
   assert.ok(d.end_to_end_latency_ms >= d.latency_ms); assert.ok(!JSON.stringify(d).includes('PRIVATE_PROVIDER_DETAIL'));
   assert.equal(d.usage_scope, 'successful_attempt_only_account_total_unknown');
 });
