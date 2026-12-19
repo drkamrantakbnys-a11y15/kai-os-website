@@ -97,7 +97,7 @@ const STARTER_QUESTIONS = [
                 <option value="ar">العربية</option><option value="ur">اردو</option><option value="bn">বাংলা</option><option value="ta">தமிழ்</option>
               </select>
               <span id="kai-lang-hint" class="sr-only">Auto follows the language you write in. You can also say "reply in Hindi".</span>
-              <button type="button" id="kai-mic-button" class="kai-clear-button kai-mic" aria-pressed="false" hidden>Hold to talk</button>
+              <button type="button" id="kai-mic-button" class="kai-clear-button kai-mic" aria-pressed="false" hidden>🎤 Speak</button>
               <label class="kai-small-label"><input type="checkbox" id="kai-autospeak" /> Speak replies</label>
               <button type="button" id="kai-stop-speech" class="kai-clear-button" hidden>Stop speaking</button>
             </div>
@@ -369,8 +369,8 @@ const STARTER_QUESTIONS = [
 </style>
 
 <script>
-import { toSpeech } from "../../lib/public-kai/speech.js";
-type KaiState = "idle" | "listening" | "thinking" | "working" | "speaking" | "waiting_for_approval" | "warning" | "offline";
+import { speechPlan } from "../../lib/public-kai/speech.js";
+type KaiState = "idle" | "listening" | "processing" | "thinking" | "working" | "speaking" | "interrupted" | "denied" | "unavailable" | "waiting_for_approval" | "warning" | "offline";
 
 const CONVERSATION_KEY = "kai_public_conversation_id";
 const CHAT_ENDPOINT = "/api/kai/chat/public";
@@ -413,11 +413,15 @@ const stopButton = document.getElementById("kai-stop-button") as HTMLButtonEleme
 const starterButtons = document.querySelectorAll<HTMLButtonElement>("[data-starter]");
 
 const STATE_LABELS: Record<KaiState, string> = {
-  idle: "Idle",
+  idle: "Ready",
   listening: "Listening",
+  processing: "Processing speech",
   thinking: "Thinking",
-  working: "Retrieving evidence",
+  working: "Researching",
   speaking: "Speaking",
+  interrupted: "Interrupted",
+  denied: "Microphone blocked",
+  unavailable: "Voice unavailable",
   waiting_for_approval: "Pending approval (view only)",
   warning: "Needs attention",
   offline: "Offline",
@@ -484,27 +488,37 @@ function addMessage(role: "user" | "assistant" | "system", text: string, sources
   transcript.scrollTop = transcript.scrollHeight;
 }
 
-// ---- Voice (Part 9): push-to-talk, explicit consent, no auto-start, no recordings kept, never listens while speaking ----
+// ---- Voice (Part 9.3): click to start, click to stop; explicit consent; never listens while speaking; no audio kept ----
+// Root cause of the Founder's "Microphone permission was not given": the site-wide Permissions-Policy header
+// (microphone=()) disabled the microphone for every page, so the browser refused before any prompt. /kai now allows
+// microphone=(self) (public/_headers). Errors below name the real cause instead of one generic message.
 const langSelect = document.getElementById("kai-lang") as HTMLSelectElement;
 const micButton = document.getElementById("kai-mic-button") as HTMLButtonElement;
 const autoSpeak = document.getElementById("kai-autospeak") as HTMLInputElement;
 const stopSpeechButton = document.getElementById("kai-stop-speech") as HTMLButtonElement;
 const voiceNote = document.getElementById("kai-voice-note") as HTMLElement;
-const BCP47: Record<string, string> = { en: "en-IN", hi: "hi-IN", hinglish: "en-IN", es: "es-ES", fr: "fr-FR", ar: "ar-SA", ur: "ur-PK", bn: "bn-IN", ta: "ta-IN", de: "de-DE", pt: "pt-BR", te: "te-IN" };
+const BCP47: Record<string, string> = { en: "en-IN", hi: "hi-IN", hinglish: "hi-IN", es: "es-ES", fr: "fr-FR", ar: "ar-SA", ur: "ur-PK", bn: "bn-IN", ta: "ta-IN", de: "de-DE", pt: "pt-BR", te: "te-IN" };
 const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 let recognition: any = null;
 let listening = false;
+let starting = false;
+let voiceTurn = false;   // set when the current message came from the microphone: the reply is then short and spoken
+const MIC_LABEL = "🎤 Speak";
 function currentLang(): string { return langSelect.value || sessionStorage.getItem(LANG_KEY) || (navigator.language || "en").split("-")[0]; }
-function stopSpeaking() { if ("speechSynthesis" in window) speechSynthesis.cancel(); stopSpeechButton.hidden = true; if (orb.dataset.state === "speaking") setState("idle"); }
-// 2026-12-19 (Part 9.1): voices load asynchronously; long utterances are cut off by some browsers, so speech is queued
-// in sentence-sized chunks; a language with no installed voice is not read with a wrong-language voice.
+function stopSpeaking(interrupted = false) {
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  stopSpeechButton.hidden = true; micButton.disabled = false;
+  if (orb.dataset.state === "speaking") setState(interrupted ? "interrupted" : "idle");
+}
 let voices: SpeechSynthesisVoice[] = [];
 function loadVoices() { if ("speechSynthesis" in window) voices = speechSynthesis.getVoices(); }
 if ("speechSynthesis" in window) { loadVoices(); speechSynthesis.addEventListener?.("voiceschanged", loadVoices); }
 function pickVoice(tag: string): SpeechSynthesisVoice | null {
   if (!voices.length) loadVoices();
   const base = tag.split("-")[0];
-  return voices.find((v) => v.lang === tag) || voices.find((v) => v.lang.replace("_", "-").startsWith(base + "-")) || voices.find((v) => v.lang === base) || null;
+  const cands = voices.filter((v) => v.lang.replace("_", "-") === tag || v.lang.replace("_", "-").startsWith(base + "-") || v.lang === base);
+  // Prefer natural/online voices (Edge "Natural", Google network voices) over older desktop voices.
+  return cands.sort((a, b) => Number(/natural|online|google/i.test(b.name)) - Number(/natural|online|google/i.test(a.name)))[0] || null;
 }
 function chunks(text: string, max = 220): string[] {
   const parts = text.split(/(?<=[.!?।])\s+/); const out: string[] = []; let cur = "";
@@ -517,56 +531,89 @@ function speak(text: string, lang = "") {
   stopListening();
   speechSynthesis.cancel();
   const code = lang || currentLang();
-  const tag = BCP47[code] || navigator.language || "en-US";
-  const voice = pickVoice(tag) || (code === "hinglish" || code === "en" ? pickVoice("en-US") : null);
+  const plan = speechPlan(text, code);
+  const tag = plan.locale || BCP47[code] || navigator.language || "en-US";
+  let voice = pickVoice(tag);
+  let spoken = plan.text;
+  if (!voice && plan.fallbackLocale) { voice = pickVoice(plan.fallbackLocale); spoken = plan.fallbackText || spoken;
+    if (voice) voiceNote.textContent = "No Hindi voice on this device, so Hinglish is read by an English voice and may sound unnatural."; }
+  if (!voice && code === "en") voice = pickVoice("en-US");
   if (!voice && voices.length) {
     voiceNote.textContent = `This device has no ${langSelect.querySelector(`option[value="${code}"]`)?.textContent || code} voice installed, so the reply isn't read aloud. You can add one in your system's speech settings.`;
     return;
   }
-  const pieces = chunks(toSpeech(text));
+  const pieces = chunks(spoken);
   pieces.forEach((piece, i) => {
     const u = new SpeechSynthesisUtterance(piece);
     u.lang = voice?.lang || tag;
     if (voice) u.voice = voice;
+    u.rate = code === "en" ? 1 : 0.95;
     if (i === 0) u.onstart = () => { stopSpeechButton.hidden = false; micButton.disabled = true; setState("speaking"); };
     if (i === pieces.length - 1) u.onend = () => { stopSpeechButton.hidden = true; micButton.disabled = false; if (orb.dataset.state === "speaking") setState("idle"); };
     u.onerror = () => { stopSpeechButton.hidden = true; micButton.disabled = false; if (orb.dataset.state === "speaking") setState("idle"); };
     speechSynthesis.speak(u);
   });
 }
-function stopListening() { if (recognition && listening) recognition.stop(); }
-function startListening() {
-  if (!SR || listening) return;
-  if (sessionStorage.getItem(VOICE_CONSENT_KEY) !== "yes") {
-    const ok = window.confirm("Voice input uses your browser's own speech service. In Chrome and Edge your audio is sent to Google or Microsoft to turn it into text. KAI never receives or keeps your audio: only the text you choose to send. Turn on the microphone?");
-    if (!ok) { voiceNote.textContent = "Microphone not used. Typing works as usual."; return; }
-    sessionStorage.setItem(VOICE_CONSENT_KEY, "yes");
-  }
-  stopSpeaking();
-  recognition = new SR();
-  recognition.lang = BCP47[currentLang()] || navigator.language || "en-US";
-  recognition.interimResults = true;
-  recognition.continuous = false;
-  const before = input.value ? input.value + " " : "";
-  recognition.onstart = () => { listening = true; micButton.setAttribute("aria-pressed", "true"); micButton.textContent = "Listening… release or click to stop"; voiceNote.textContent = "Listening. Your words appear in the box for you to check before sending."; setState("listening"); };
-  recognition.onresult = (e: any) => { let t = ""; for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript; input.value = before + t; };
-  recognition.onerror = (e: any) => { voiceNote.textContent = e?.error === "not-allowed" || e?.error === "service-not-allowed" ? "Microphone permission was not given. You can type instead." : e?.error === "no-speech" ? "I didn't hear anything. Try again or type." : "Voice input stopped. You can type instead."; };
-  recognition.onend = () => { listening = false; micButton.setAttribute("aria-pressed", "false"); micButton.textContent = "Hold to talk"; if (orb.dataset.state === "listening") setState("idle"); if (input.value.trim()) { voiceNote.textContent = "Check or edit the text, then press Send."; input.focus(); } };
-  try { recognition.start(); } catch { voiceNote.textContent = "Voice input could not start. You can type instead."; }
+function micUi(on: boolean) {
+  micButton.setAttribute("aria-pressed", on ? "true" : "false");
+  micButton.textContent = on ? "⏹ Stop listening" : MIC_LABEL;
+}
+const MIC_ERRORS: Record<string, [string, KaiState]> = {
+  "not-allowed": ["Microphone access is blocked. Click the lock icon next to the address, allow Microphone for this site and try again. Typing always works.", "denied"],
+  "service-not-allowed": ["This browser's speech service isn't available here (some browsers, private windows or company policies turn it off). Chrome or Edge work best. Typing always works.", "unavailable"],
+  "audio-capture": ["No microphone was found, or Windows is blocking it. Check that a microphone is connected and that Settings > Privacy > Microphone allows your browser.", "denied"],
+  "network": ["The browser's speech service couldn't be reached. Check your connection and try again, or type instead.", "unavailable"],
+  "no-speech": ["I didn't hear anything. Click Speak and talk after the status says Listening.", "idle"],
+  "aborted": ["Listening stopped.", "interrupted"],
+  "language-not-supported": ["Speech recognition doesn't support this language in this browser. Choose another language or type.", "unavailable"],
+};
+async function micPreflight(): Promise<string | null> {
+  if (!window.isSecureContext) return "Voice input needs a secure (https) page.";
+  const pp: any = (document as any).permissionsPolicy || (document as any).featurePolicy;
+  if (pp?.allowsFeature && !pp.allowsFeature("microphone")) return "This page doesn't allow microphone use (site setting). Please type instead; this has been reported.";
+  try { const st = await (navigator as any).permissions?.query({ name: "microphone" }); if (st?.state === "denied") return MIC_ERRORS["not-allowed"][0]; } catch { /* not supported: let the browser ask */ }
+  return null;
+}
+function stopListening() { if (recognition && listening) { setState("processing"); recognition.stop(); } }
+async function startListening() {
+  if (!SR || listening || starting) return;
+  starting = true;
+  try {
+    const problem = await micPreflight();
+    if (problem) { voiceNote.textContent = problem; setState("denied"); return; }
+    if (sessionStorage.getItem(VOICE_CONSENT_KEY) !== "yes") {
+      const ok = window.confirm("Voice input uses your browser's own speech service. In Chrome and Edge your audio is sent to Google or Microsoft to turn it into text. KAI never receives or keeps your audio: only the text you choose to send. Turn on the microphone?");
+      if (!ok) { voiceNote.textContent = "Microphone not used. Typing works as usual."; return; }
+      sessionStorage.setItem(VOICE_CONSENT_KEY, "yes");
+    }
+    stopSpeaking(true);
+    recognition = new SR();
+    recognition.lang = BCP47[currentLang()] || navigator.language || "en-US";
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    const before = input.value ? input.value + " " : "";
+    recognition.onstart = () => { listening = true; micUi(true); voiceNote.textContent = "Listening… speak now, then click Stop listening (it also stops on its own after a pause)."; setState("listening"); };
+    recognition.onresult = (e: any) => { voiceTurn = true; let t = ""; for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript; input.value = before + t; };
+    recognition.onerror = (e: any) => { const [msg, st] = MIC_ERRORS[e?.error] || ["Voice input stopped unexpectedly. You can try again or type.", "warning"]; voiceNote.textContent = msg; setState(st); };
+    recognition.onend = () => {
+      listening = false; micUi(false);
+      if (["listening", "processing"].includes(orb.dataset.state || "")) setState("idle");
+      if (input.value.trim() && !["denied", "unavailable"].includes(orb.dataset.state || "")) { voiceNote.textContent = "Check or edit the text, then press Send."; input.focus(); }
+    };
+    recognition.start();
+  } catch { voiceNote.textContent = "Voice input could not start. You can type instead."; setState("unavailable"); }
+  finally { starting = false; }
 }
 if (SR) {
-  micButton.hidden = false;
-  let pressedAt = 0;
-  micButton.addEventListener("pointerdown", () => { if (listening) { stopListening(); pressedAt = 0; return; } pressedAt = Date.now(); startListening(); });
-  micButton.addEventListener("pointerup", () => { if (pressedAt && Date.now() - pressedAt > 400) stopListening(); });   // hold = talk until release; tap = toggle
-  micButton.addEventListener("keydown", (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); listening ? stopListening() : startListening(); } });
+  micButton.hidden = false; micUi(false);
+  micButton.addEventListener("click", () => { listening ? stopListening() : startListening(); });   // one click starts, one click stops
 } else {
-  voiceNote.textContent = "Voice input isn't available in this browser; typing works everywhere.";
+  voiceNote.textContent = "Voice input isn't available in this browser (try Chrome or Edge); typing works everywhere.";
 }
 if (!("speechSynthesis" in window)) autoSpeak.disabled = true;
 autoSpeak.checked = sessionStorage.getItem("kai_autospeak") === "1";
 autoSpeak.addEventListener("change", () => sessionStorage.setItem("kai_autospeak", autoSpeak.checked ? "1" : "0"));
-stopSpeechButton.addEventListener("click", stopSpeaking);
+stopSpeechButton.addEventListener("click", () => stopSpeaking(true));
 
 function setConnectionBadge(label: string, tier: "operational" | "development" | "planned") {
   connectionBadge.textContent = label;
@@ -621,6 +668,7 @@ function setBusy(busy: boolean) {
 
 async function sendMessage(message: string) {
   const trimmed = message.trim();
+  const spokenTurn = voiceTurn; voiceTurn = false;
   if (!trimmed) return;
   inputNote.textContent = "";
   inputNote.removeAttribute("data-tone");
@@ -639,6 +687,7 @@ async function sendMessage(message: string) {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ message: trimmed, conversation_id: getConversationId(), history,
+        voice: autoSpeak.checked || spokenTurn,
         ...(langSelect.value ? { language: langSelect.value } : {}),
         ...(sessionStorage.getItem(LANG_KEY) ? { session_language: sessionStorage.getItem(LANG_KEY) } : {}),
         ...(/^[A-Za-z]{2,8}([-_][A-Za-z0-9]{1,8})?$/.test(navigator.language || "") ? { browser_language: navigator.language } : {}) }),
@@ -675,7 +724,7 @@ async function sendMessage(message: string) {
     pushHistory("assistant", data.response as string);
     if (typeof data.language === "string") sessionStorage.setItem(LANG_KEY, data.language);
     addMessage("assistant", data.response as string, Array.isArray(data.sources) ? data.sources : [], data.language || "");
-    if (autoSpeak.checked) speak(data.response as string, data.language || "");
+    if (autoSpeak.checked || spokenTurn) speak(data.response as string, data.language || "");
     if (data.truncated) addMessage("system", "This response reached its length limit and may be incomplete.");
     setConnectionBadge("KAI Online", "operational");
     setState("idle");

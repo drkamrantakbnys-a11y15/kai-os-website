@@ -6,3 +6,9 @@
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: geolocation=(), microphone=(), camera=()
+
+# 2026-12-19 (Part 9.3): the Talk to KAI page alone may use the microphone, for its own origin only (voice input after
+# an explicit click and consent). Every other page keeps microphone=() from the rule above.
+/kai*
+  ! Permissions-Policy
+  Permissions-Policy: geolocation=(), microphone=(self), camera=()
