@@ -53,3 +53,25 @@ test('voice flag: strict boolean, adds short spoken-reply rule', () => {
   const p = systemPrompt('hi', [], { intent: { category: 'general' }, voice: true });
   assert.match(p, /spoken conversation/); assert.match(p, /2 to 4 short/);
 });
+
+import { handlePublicChat, _resetForTests, MODEL_OPTIONS, MODELS, LIMITS } from '../lib/public-kai/gateway.js';
+const chatReq = (body) => new Request('https://x.test/api/kai/chat/public', { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.7' }, body: JSON.stringify(body) });
+const primaryFails = () => { const calls = []; return { calls, env: { KAI_PUBLIC_AI_FREE_PLAN: 'confirmed', AI: { run: async (model) => { calls.push(model); if (model === MODELS[0]) throw new Error('timeout'); return { response: 'fallback text', usage: { neurons: 1 } }; } } } }; };
+
+test('Hinglish/Hindi: a failed primary is not replaced by the weak fallback model', async () => {
+  _resetForTests(); const h = primaryFails();
+  const r = await (await handlePublicChat(chatReq({ message: 'Ek funny kahani sunao yaar', language: 'hinglish' }), h.env)).json();
+  assert.equal(r.status, 'limited'); assert.equal(r.reason, 'primary_unavailable_fallback_withheld');
+  assert.match(r.response, /dobara bhejiye/); assert.deepEqual(h.calls, [MODELS[0]]);
+  _resetForTests(); const h2 = primaryFails();
+  const r2 = await (await handlePublicChat(chatReq({ message: 'कहानी सुनाइए', language: 'hi' }), h2.env)).json();
+  assert.match(r2.response, /दोबारा भेजिए/); assert.match(r2.response, /चाहती/);
+});
+
+test('English still falls back; fallback runs with anti-repetition settings; voice budget is smaller', async () => {
+  _resetForTests(); const h = primaryFails();
+  const r = await (await handlePublicChat(chatReq({ message: 'Tell me a short story about a robot', language: 'en' }), h.env)).json();
+  assert.equal(r.status, 'success'); assert.equal(r.model, MODELS[1]);
+  const o = MODEL_OPTIONS[MODELS[1]](900); assert.equal(o.repetition_penalty, 1.15); assert.equal(o.temperature, 0.4);
+  assert.ok(LIMITS.max_output_tokens_voice < LIMITS.max_output_tokens);
+});
