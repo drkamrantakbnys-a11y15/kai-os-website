@@ -94,7 +94,7 @@ const STARTER_QUESTIONS = [
               <select id="kai-lang" class="kai-select" aria-describedby="kai-lang-hint">
                 <option value="">Auto</option><option value="en">English</option><option value="hi">हिन्दी</option>
                 <option value="hinglish">Hinglish</option><option value="es">Español</option><option value="fr">Français</option>
-                <option value="ar">العربية</option><option value="bn">বাংলা</option><option value="ta">தமிழ்</option>
+                <option value="ar">العربية</option><option value="ur">اردو</option><option value="bn">বাংলা</option><option value="ta">தமிழ்</option>
               </select>
               <span id="kai-lang-hint" class="sr-only">Auto follows the language you write in. You can also say "reply in Hindi".</span>
               <button type="button" id="kai-mic-button" class="kai-clear-button kai-mic" aria-pressed="false" hidden>Hold to talk</button>
@@ -321,6 +321,8 @@ const STARTER_QUESTIONS = [
 }
 .kai-input-note[data-tone="error"] { color: #fbbf24; }
 .kai-voice-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+/* 2026-12-19 (Part 9.2): touch targets of at least 44px (mobile check found the mic button 22px tall). */
+.kai-voice-row .kai-select, .kai-voice-row .kai-clear-button { min-height: 44px; min-width: 44px; padding: 8px 12px; }
 .kai-small-label { font-size: 0.82rem; color: var(--text-muted, #9aa4b2); display: inline-flex; gap: 6px; align-items: center; }
 .kai-select { background: transparent; color: inherit; border: 1px solid var(--border, #334); border-radius: 8px; padding: 4px 8px; }
 .kai-mic[aria-pressed="true"] { color: #f87171; font-weight: 600; }
@@ -488,7 +490,7 @@ const micButton = document.getElementById("kai-mic-button") as HTMLButtonElement
 const autoSpeak = document.getElementById("kai-autospeak") as HTMLInputElement;
 const stopSpeechButton = document.getElementById("kai-stop-speech") as HTMLButtonElement;
 const voiceNote = document.getElementById("kai-voice-note") as HTMLElement;
-const BCP47: Record<string, string> = { en: "en-IN", hi: "hi-IN", hinglish: "en-IN", es: "es-ES", fr: "fr-FR", ar: "ar-SA", bn: "bn-IN", ta: "ta-IN" };
+const BCP47: Record<string, string> = { en: "en-IN", hi: "hi-IN", hinglish: "en-IN", es: "es-ES", fr: "fr-FR", ar: "ar-SA", ur: "ur-PK", bn: "bn-IN", ta: "ta-IN", de: "de-DE", pt: "pt-BR", te: "te-IN" };
 const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 let recognition: any = null;
 let listening = false;
