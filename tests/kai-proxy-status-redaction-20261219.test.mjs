@@ -17,9 +17,11 @@ const req = (path, { method = 'GET', headers = {}, body } = {}) => onRequest({ e
   request: new Request('https://projectkai.dev/api/kai/' + path, { method, headers: { 'content-type': 'application/json',
     'CF-Connecting-IP': '203.0.113.' + Math.floor(Math.random() * 200), ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) }) });
 
-test('anonymous control/status: only control_state, no actor, job or runway decision', async () => {
+test('anonymous control/status (Part 9.6b): answered without contacting the backend, no state, actor, job or runway', async () => {
+  calls = [];
   const d = await (await req('control/status')).json();
-  assert.deepEqual(d, { control_state: 'PAUSED', detail: 'redacted_without_passphrase' });
+  assert.deepEqual(d, { control_state: 'UNKNOWN', detail: 'founder_authentication_required' });
+  assert.equal(calls.length, 0);
 });
 
 test('anonymous system/status (Part 9.6): public-service availability only; the private backend is never contacted', async () => {
@@ -44,7 +46,7 @@ test('owner with the control passphrase still sees full detail; a wrong passphra
   const full = await (await req('control/status', { headers: { 'X-KAI-Control-Passphrase': 'correct horse battery staple' } })).json();
   assert.equal(full.last_state_change_by, 'codex_phase5');
   const wrong = await (await req('control/status', { headers: { 'X-KAI-Control-Passphrase': 'nope' } })).json();
-  assert.equal(wrong.detail, 'redacted_without_passphrase'); assert.equal(wrong.last_state_change_by, undefined);
+  assert.equal(wrong.detail, 'founder_authentication_required'); assert.equal(wrong.last_state_change_by, undefined);
 });
 
 test('redaction never echoes unexpected values', () => {

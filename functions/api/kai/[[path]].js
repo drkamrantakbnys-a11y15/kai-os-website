@@ -60,7 +60,7 @@ const ID_SEGMENT = "[a-z0-9-]{1,100}"; // covers both uuid4 lead_id and kebab-ca
 // individually, not inferred from a prefix. `category` controls which
 // headers/limits apply (see categorize() and bodyLimitFor() below).
 const ROUTES = [
-  { method: "GET", pattern: /^health$/, category: "PUBLIC" },
+  { method: "GET", pattern: /^health$/, category: "PUBLIC", redact: "health" },
   // 2026-12-19 (Part 9.1): anonymous callers get an allow-listed summary; full detail needs the control passphrase.
   { method: "GET", pattern: /^system\/status$/, category: "PUBLIC", redact: "system_status" },
   { method: "GET", pattern: /^control\/status$/, category: "PUBLIC", redact: "control_status" },
@@ -274,18 +274,24 @@ export async function onRequest(context) {
   // 2026-12-19 (Part 9.6, Founder decision): anonymous visitors get public-service availability only. The private
   // backend is not contacted at all (its health, YouTube activity, upgrade proposals and even its reachability stay
   // private); the full detail needs the control passphrase, exactly as before.
-  if (route.redact === "system_status") {
-    const provided = request.headers.get("X-KAI-Control-Passphrase") || "";
-    const owner = provided && env.KAI_CONTROL_PASSPHRASE && (await constantTimeEqual(provided, env.KAI_CONTROL_PASSPHRASE));
-    if (!owner) {
-      let pub = {};
-      try { pub = await (await handlePublicStatus(env)).json(); } catch { pub = {}; }
-      return new Response(JSON.stringify(publicServiceStatus(pub)), {
-        status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } });
-    }
+  // 2026-12-20 (Part 9.6b): the same rule now covers health and control/status. An anonymous caller is answered from
+  // this Function alone, so it learns nothing about the private backend: not its health, its control state, nor even
+  // whether the tunnel is up. /admin sends the passphrase and still reaches the backend for the full answer.
+  const providedPassphrase = request.headers.get("X-KAI-Control-Passphrase") || "";
+  const owner = Boolean(providedPassphrase && env.KAI_CONTROL_PASSPHRASE &&
+    (await constantTimeEqual(providedPassphrase, env.KAI_CONTROL_PASSPHRASE)));
+  if (route.redact && !owner) {
+    let pub = {};
+    try { pub = await (await handlePublicStatus(env)).json(); } catch { pub = {}; }
+    return new Response(JSON.stringify(anonymousStatus(route.redact, pub)), {
+      status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } });
   }
+  // Anonymous callers that do reach the backend (lead submission) get fixed error codes only: no configuration
+  // detail, no tunnel or Access wording, no upstream message text.
+  const anonymousCaller = route.category === "PUBLIC" && !owner;
 
   if (!env.KAI_BRIDGE_API_KEY) {
+    if (anonymousCaller) return jsonError(503, "service_unavailable");
     return unavailable("KAI_BRIDGE_API_KEY is not set on this Pages project yet.");
   }
 
@@ -374,6 +380,7 @@ export async function onRequest(context) {
   try {
     upstreamResponse = await fetch(upstreamUrl, init);
   } catch (err) {
+    if (anonymousCaller) return jsonError(503, "service_unavailable");
     return unavailable("Could not reach the backend bridge (Tunnel/Access may be down).");
   }
 
@@ -382,15 +389,12 @@ export async function onRequest(context) {
     return jsonError(502, "upstream_redirect_denied");
   }
 
-  if (route.redact && upstreamResponse.ok) {
-    const provided = request.headers.get("X-KAI-Control-Passphrase") || "";
-    const owner = provided && env.KAI_CONTROL_PASSPHRASE && (await constantTimeEqual(provided, env.KAI_CONTROL_PASSPHRASE));
-    if (!owner) {
-      let data = {};
-      try { data = await upstreamResponse.json(); } catch { data = {}; }
-      return new Response(JSON.stringify(redactStatus(route.redact, data)), {
-        status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } });
-    }
+  // An unsuccessful upstream answer to an anonymous caller is reduced to its status and a fixed-shape error code.
+  // Founder-authenticated callers (passphrase, master session) keep the backend's own error text.
+  if (anonymousCaller && !upstreamResponse.ok) {
+    let data = {};
+    try { data = await upstreamResponse.json(); } catch { data = {}; }
+    return jsonError(upstreamResponse.status, safeErrorCode(data?.error));
   }
 
   return new Response(upstreamResponse.body, {
@@ -405,7 +409,19 @@ export function publicServiceStatus(pub) {
   return { service: "public_kai", available: mode === "PUBLIC_HOSTED", mode, private_detail: "founder_authentication_required" };
 }
 
-// Allow-listed public view of operational status (2026-12-19). Counts, job details, who changed state and pending
+// Answer for an anonymous caller of a status route (Part 9.6b), built without contacting the backend.
+export function anonymousStatus(kind, pub) {
+  if (kind === "control_status") return { control_state: "UNKNOWN", detail: "founder_authentication_required" };
+  return publicServiceStatus(pub);
+}
+
+// Keep an upstream error only if it is a short machine code; anything else (sentences, stack traces) becomes generic.
+export function safeErrorCode(value) {
+  return typeof value === "string" && /^[a-z0-9_]{1,48}$/.test(value) ? value : "upstream_error";
+}
+
+// Allow-listed public view of operational status (2026-12-19). Since Part 9.6b anonymous callers no longer reach the
+// backend, so this is kept for compatibility and as a second line of defence. Counts, job details, who changed state and pending
 // proposal numbers are owner information: they are returned only with the control passphrase.
 export function redactStatus(kind, data) {
   if (kind === "control_status") {

@@ -158,9 +158,9 @@ test('every response carries cache-control: no-store, success or error', async (
 });
 
 test('a GET request never has its body read or Content-Type enforced (none expected)', async () => {
-  const resp = await rawRequest('health', { method: 'GET' })   // Part 9.6: anonymous system/status no longer reaches the backend;
+  const resp = await rawRequest('health', { method: 'GET' })   // Part 9.6b: anonymous health is answered locally too
   assert.equal(resp.status, 200);
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 0);
 });
 
 test('the control passphrase gate still rejects an unconfigured deployment with 503, not a silent pass-through', async () => {
