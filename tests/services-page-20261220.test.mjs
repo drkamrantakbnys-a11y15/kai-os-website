@@ -45,3 +45,11 @@ test('services page is indexable with its own canonical URL', () => {
   assert.match(page, /<link rel="canonical" href="https:\/\/projectkai\.dev\/services"/);
   assert.ok(!/noindex/i.test(page));
 });
+
+test('sitemap lists the commercial pages at their canonical URLs', () => {
+  const map = read('sitemap.xml');
+  assert.match(map, /<loc>https:\/\/projectkai\.dev\/services<\/loc>/);
+  assert.match(map, /<loc>https:\/\/projectkai\.dev\/blog\/freelancer-time-to-invoice-checklist<\/loc>/);
+  const kit = read('blog/freelancer-time-to-invoice-checklist/index.html');
+  assert.match(kit, /<link rel="canonical" href="https:\/\/projectkai\.dev\/blog\/freelancer-time-to-invoice-checklist"/);
+});
