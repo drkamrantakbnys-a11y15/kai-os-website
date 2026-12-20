@@ -1,0 +1,167 @@
+---
+import Layout from "../layouts/Layout.astro";
+import Header from "../components/Header.astro";
+import Footer from "../components/Footer.astro";
+import { resolveSalesState } from "../config/pk018-sales.mjs";
+
+// 2026-12-20 (Part 9.6e): one page listing what a visitor can actually buy or ask for today. The PK-018 purchase
+// itself stays on its existing page (terms acknowledgement + Razorpay checkout); this page only links to it.
+// The Maintenance Desk is a consultation-based pilot: no prices, results or customers are claimed here.
+const sales = resolveSalesState();
+const SALES_ENABLED = sales.mode === "sales";
+const KIT_PAGE = "/blog/freelancer-time-to-invoice-checklist/#kit-heading";
+const CONTACT_EMAIL = "drkamrantakbnys@gmail.com";
+---
+
+<Layout
+  title="Products and Services | Project KAI"
+  description="What you can get from Project KAI today: the Freelancer Invoice Review Kit and the Maintenance Desk pilot for small property managers."
+  canonicalPath="/services"
+>
+  <Header />
+
+  <main id="main-content" class="page-main">
+    <section class="page-hero">
+      <div class="container">
+        <p class="page-kicker">Products and services</p>
+        <h1 class="page-title">What Project KAI offers today</h1>
+        <p class="page-lede">
+          One digital product you can buy now, and one service we are piloting with a small number of businesses.
+          Everything below describes what exists today; nothing here is a promise of future features.
+        </p>
+      </div>
+    </section>
+
+    <section class="page-section">
+      <div class="container content-grid">
+        <article class="content-card wide-card" id="pk018" aria-labelledby="pk018-title">
+          <p class="page-kicker">Digital product</p>
+          <h2 id="pk018-title">Freelancer Invoice Review Kit{SALES_ENABLED ? " — ₹199" : ""}</h2>
+          <p>
+            A ten-point pre-send invoice check, a time-to-billing worksheet, a handoff summary with a factual payment-reminder
+            draft, and an optional AI double-check prompt for redacted data. For freelancers who bill by time.
+          </p>
+          <p>
+            {SALES_ENABLED
+              ? "One-time ₹199. Delivery is manual after payment; the kit page explains terms, delivery and refunds before checkout."
+              : "Purchasing is not enabled yet; the kit page explains how to register interest."}
+          </p>
+          <a id="services-pk018-link" class="services-button" href={KIT_PAGE}>
+            {SALES_ENABLED ? "See the kit and how to buy" : "See the kit"}
+          </a>
+        </article>
+
+        <article class="content-card wide-card" id="maintenance-desk" aria-labelledby="md-title">
+          <p class="page-kicker">Pilot service · by consultation</p>
+          <h2 id="md-title">Maintenance Desk for small property managers</h2>
+          <p>
+            For PGs, homestays and small residential buildings where repair requests arrive by WhatsApp and phone, vendors
+            have to be chased, and nobody can say at month end what was fixed.
+          </p>
+          <h3>What it does today</h3>
+          <ul>
+            <li>Reads your request list from a spreadsheet, in English, Hinglish or Hindi.</li>
+            <li>Sorts each request by trade and urgency, with a due time.</li>
+            <li>Suggests a vendor for each trade from your own vendor list.</li>
+            <li>Flags overdue jobs and safety words (for example a gas smell) for a person to check first.</li>
+            <li>Produces a short morning digest and a monthly summary.</li>
+          </ul>
+          <h3>What it does not do</h3>
+          <ul>
+            <li>It does not message your tenants or vendors; you keep contacting them yourself.</li>
+            <li>No WhatsApp or email integration, tenant app, payments, door-lock control or emergency dispatch.</li>
+            <li>It is a management aid, not an emergency service.</li>
+          </ul>
+          <p>
+            <strong>Status:</strong> a pilot. It has been demonstrated on fictional data only; there are no customer results
+            to show yet. Scope and pricing are agreed with each pilot business after a short consultation.
+          </p>
+          <a class="services-button" href="#consultation">Ask about the pilot</a>
+        </article>
+
+        <article class="content-card wide-card" id="consultation" aria-labelledby="consult-title">
+          <p class="page-kicker">Business consultation</p>
+          <h2 id="consult-title">Tell us what you need</h2>
+          <p>
+            Describe your situation in a few lines. Pressing the button opens <strong>your own email app</strong> with your
+            text filled in; nothing is sent or stored by this website, and nothing is sent until you press send there.
+          </p>
+          <p id="consult-privacy">
+            Please do not include tenants' names, phone numbers, ID documents, bank details or passwords. A description of
+            the problem is enough for a first conversation.
+          </p>
+          <label class="consult-label" for="consult-topic">Topic</label>
+          <select id="consult-topic" class="consult-input">
+            <option value="Maintenance Desk pilot">Maintenance Desk pilot</option>
+            <option value="Business workflow automation">Business workflow automation</option>
+            <option value="Freelancer Invoice Review Kit">Freelancer Invoice Review Kit</option>
+            <option value="Something else">Something else</option>
+          </select>
+          <label class="consult-label" for="consult-text">Your requirement (optional)</label>
+          <textarea id="consult-text" class="consult-input" rows="5" maxlength="1500"
+            placeholder="e.g. We manage 20 rooms; requests come on WhatsApp; vendor follow-up is the problem."
+            aria-describedby="consult-privacy"></textarea>
+          <a id="consult-mail" class="services-button" href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent("[Project KAI] Maintenance Desk pilot")}`}
+            data-email={CONTACT_EMAIL}>Open in my email app</a>
+          <p class="consult-note">If your email app does not open, write to <span>{CONTACT_EMAIL}</span>. Your email is used only to reply; it does not subscribe you to anything.</p>
+        </article>
+
+        <article class="content-card" aria-labelledby="honest-title">
+          <h2 id="honest-title">Also available</h2>
+          <p>
+            <a href="/kai">Talk to KAI</a>, the public assistant, answers general questions when the hosted model is
+            available. It cannot see your files or accounts and does not act on your behalf.
+          </p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <Footer />
+</Layout>
+
+<script>
+  // Builds the mailto from what the visitor typed. Nothing leaves the page until the visitor sends from their own app.
+  const link = document.getElementById("consult-mail") as HTMLAnchorElement | null;
+  const topic = document.getElementById("consult-topic") as HTMLSelectElement | null;
+  const text = document.getElementById("consult-text") as HTMLTextAreaElement | null;
+  const update = () => {
+    if (!link || !topic || !text) return;
+    const subject = `[Project KAI] ${topic.value}`;
+    const body = `${text.value.trim().slice(0, 1500)}\n\n(channel: website services page)`;
+    link.href = `mailto:${link.dataset.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  };
+  topic?.addEventListener("change", update);
+  text?.addEventListener("input", update);
+  update();
+</script>
+
+<style>
+.services-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 12px;
+  padding: 10px 18px;
+  border-radius: 10px;
+  font-weight: 600;
+  background: var(--accent, #4f8cff);
+  color: #fff;
+  text-decoration: none;
+}
+.services-button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.consult-label { display: block; margin-top: 14px; font-weight: 600; }
+.consult-input {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin-top: 6px;
+  padding: 10px 12px;
+  min-height: 44px;
+  border-radius: 8px;
+  font: inherit;
+}
+.consult-note { font-size: 0.92em; opacity: 0.85; }
+#pk018, #maintenance-desk, #consultation { scroll-margin-top: 90px; }
+</style>
