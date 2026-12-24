@@ -111,10 +111,10 @@ import { isBackendConfigured } from "../lib/supabase.js";
       liveIndicator.textContent = "Checking connection...";
       liveIndicator.className = "kai-control-live-indicator";
       try {
-        const resp = await fetch("/api/kai/control/status");
+        const resp = await fetch("/api/kai/control/status", { headers: passphraseHeaders() });
         if (resp.status === 503) {
           const body = await resp.json();
-          liveIndicator.textContent = `OFFLINE -- ${body.reason}`;
+          liveIndicator.textContent = `OFFLINE -- ${body.reason || "not available"}`;
           liveIndicator.className = "kai-control-live-indicator kai-control-offline";
           statusGrid.hidden = true;
           return;
@@ -126,15 +126,23 @@ import { isBackendConfigured } from "../lib/supabase.js";
           return;
         }
         const data = await resp.json();
+        if (data.detail === "founder_authentication_required") {
+          liveIndicator.textContent = "Enter the control passphrase, then press Refresh Status to see KAI's state.";
+          statusGrid.hidden = true;
+          return;
+        }
         liveIndicator.textContent = `LIVE -- state: ${data.control_state}`;
         liveIndicator.className = `kai-control-live-indicator kai-control-live kai-state-${(data.control_state || "").toLowerCase()}`;
         statusGrid.hidden = false;
-        statusGrid.innerHTML = `
-          <div class="admin-stat"><strong>${data.control_state ?? "?"}</strong><span>Control State</span></div>
-          <div class="admin-stat"><strong>${data.last_state_change_by ?? "n/a"}</strong><span>Changed By</span></div>
-          <div class="admin-stat"><strong>${data.runway_decision ?? "none"}</strong><span>Runway Decision</span></div>
-          <div class="admin-stat"><strong>${data.current_job ? data.current_job.topic_id : "idle"}</strong><span>Current Job</span></div>
-        `;
+        statusGrid.replaceChildren(...[
+          [data.control_state ?? "?", "Control State"], [data.last_state_change_by ?? "n/a", "Changed By"],
+          [data.runway_decision ?? "none", "Runway Decision"], [data.current_job ? data.current_job.topic_id : "idle", "Current Job"],
+        ].map(([value, label]) => {
+          const div = document.createElement("div"); div.className = "admin-stat";
+          const strong = document.createElement("strong"); strong.textContent = String(value);
+          const span = document.createElement("span"); span.textContent = label;
+          div.append(strong, span); return div;
+        }));
       } catch (err) {
         liveIndicator.textContent = "OFFLINE -- could not reach the Pages Function.";
         liveIndicator.className = "kai-control-live-indicator kai-control-offline";
@@ -184,6 +192,9 @@ import { isBackendConfigured } from "../lib/supabase.js";
   import { isBackendConfigured, getClient, safeCall } from "../lib/supabase.js";
   import { classify } from "../lib/commentClassifier.js";
 
+  // 2026-12-24: comments, reports and requests are written by visitors. Escape them: this page also holds the control passphrase.
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
   if (isBackendConfigured) {
     const client = getClient();
     const gate = document.getElementById("admin-gate");
@@ -204,7 +215,7 @@ import { isBackendConfigured } from "../lib/supabase.js";
 
       const adminCheck = await safeCall(() => client.rpc("is_admin"));
       if (!adminCheck.ok || !adminCheck.data) {
-        gate.innerHTML = `<p class="admin-note">Signed in as ${session.user.email}, but this account is not an admin.</p>`;
+        gate.innerHTML = `<p class="admin-note">Signed in as ${esc(session.user.email)}, but this account is not an admin.</p>`;
         return;
       }
 
@@ -246,7 +257,7 @@ import { isBackendConfigured } from "../lib/supabase.js";
       const panel = document.getElementById("admin-panel-comments");
       const result = await safeCall(() => client.from("comments").select("*").order("created_at", { ascending: false }).limit(50));
       if (!result.ok) {
-        panel.innerHTML = `<p class="admin-note">${result.message}</p>`;
+        panel.innerHTML = `<p class="admin-note">${esc(result.message)}</p>`;
         return;
       }
       const comments = result.data || [];
@@ -254,21 +265,21 @@ import { isBackendConfigured } from "../lib/supabase.js";
         ? comments.map((c) => {
             const cls = classify(c.body);
             return `
-              <div class="admin-row" data-id="${c.id}">
+              <div class="admin-row" data-id="${esc(c.id)}">
                 <div class="admin-row-head">
-                  <strong>${c.name || "Anonymous"}</strong>
-                  <span class="admin-badge">${c.topic}</span>
-                  <span class="admin-badge">${c.status}</span>
-                  <span class="admin-badge">${cls.category}</span>
-                  <span class="admin-badge">${cls.sentiment}</span>
-                  <span class="admin-badge">${cls.topic}</span>
-                  ${cls.flagged ? `<span class="admin-badge admin-badge--flag">Flagged: ${cls.flagReason}</span>` : ""}
+                  <strong>${esc(c.name || "Anonymous")}</strong>
+                  <span class="admin-badge">${esc(c.topic)}</span>
+                  <span class="admin-badge">${esc(c.status)}</span>
+                  <span class="admin-badge">${esc(cls.category)}</span>
+                  <span class="admin-badge">${esc(cls.sentiment)}</span>
+                  <span class="admin-badge">${esc(cls.topic)}</span>
+                  ${cls.flagged ? `<span class="admin-badge admin-badge--flag">Flagged: ${esc(cls.flagReason)}</span>` : ""}
                   ${cls.toxicityScore > 0 ? `<span class="admin-badge admin-badge--flag">Toxicity ${(cls.toxicityScore * 100).toFixed(0)}% (heuristic)</span>` : ""}
                   ${cls.spamProbability > 0 ? `<span class="admin-badge admin-badge--flag">Spam ${(cls.spamProbability * 100).toFixed(0)}% (heuristic)</span>` : ""}
-                  ${c.report_count > 0 ? `<span class="admin-badge admin-badge--flag">${c.report_count} report(s)</span>` : ""}
+                  ${c.report_count > 0 ? `<span class="admin-badge admin-badge--flag">${esc(c.report_count)} report(s)</span>` : ""}
                 </div>
-                <p class="admin-row-body">${c.body}</p>
-                <p class="admin-row-meta">${cls.replyNeeded ? `Reply suggested -- tone: ${cls.suggestedTone}` : "No reply needed"} (deterministic heuristic, not AI-generated)</p>
+                <p class="admin-row-body">${esc(c.body)}</p>
+                <p class="admin-row-meta">${cls.replyNeeded ? `Reply suggested -- tone: ${esc(cls.suggestedTone)}` : "No reply needed"} (deterministic heuristic, not AI-generated)</p>
                 <div class="admin-row-actions">
                   <button type="button" class="admin-action" data-action="pin">Pin</button>
                   <button type="button" class="admin-action" data-action="hide">Hide</button>
@@ -298,15 +309,15 @@ import { isBackendConfigured } from "../lib/supabase.js";
       const panel = document.getElementById("admin-panel-reports");
       const result = await safeCall(() => client.from("comment_reports").select("*, comments(body, name)").order("created_at", { ascending: false }).limit(50));
       if (!result.ok) {
-        panel.innerHTML = `<p class="admin-note">${result.message}</p>`;
+        panel.innerHTML = `<p class="admin-note">${esc(result.message)}</p>`;
         return;
       }
       const reports = result.data || [];
       panel.innerHTML = reports.length
         ? reports.map((r) => `
             <div class="admin-row">
-              <div class="admin-row-head"><strong>Report</strong><span class="admin-badge">${r.reason || "no reason given"}</span></div>
-              <p class="admin-row-body">${r.comments?.body || "(comment deleted)"}</p>
+              <div class="admin-row-head"><strong>Report</strong><span class="admin-badge">${esc(r.reason || "no reason given")}</span></div>
+              <p class="admin-row-body">${esc(r.comments?.body || "(comment deleted)")}</p>
             </div>`).join("")
         : `<p class="admin-note">No reports.</p>`;
     }
@@ -315,19 +326,19 @@ import { isBackendConfigured } from "../lib/supabase.js";
       const panel = document.getElementById("admin-panel-requests");
       const result = await safeCall(() => client.from("feature_requests").select("*").order("created_at", { ascending: false }).limit(50));
       if (!result.ok) {
-        panel.innerHTML = `<p class="admin-note">${result.message}</p>`;
+        panel.innerHTML = `<p class="admin-note">${esc(result.message)}</p>`;
         return;
       }
       const requests = result.data || [];
       panel.innerHTML = requests.length
         ? requests.map((r) => `
-            <div class="admin-row" data-id="${r.id}">
+            <div class="admin-row" data-id="${esc(r.id)}">
               <div class="admin-row-head">
-                <strong>${r.category}</strong>
-                <span class="admin-badge">${r.priority}</span>
-                <span class="admin-badge">${r.status}</span>
+                <strong>${esc(r.category)}</strong>
+                <span class="admin-badge">${esc(r.priority)}</span>
+                <span class="admin-badge">${esc(r.status)}</span>
               </div>
-              <p class="admin-row-body">${r.request}</p>
+              <p class="admin-row-body">${esc(r.request)}</p>
               <div class="admin-row-actions">
                 <button type="button" class="admin-action" data-status="reviewed">Mark Reviewed</button>
                 <button type="button" class="admin-action" data-status="planned">Mark Planned</button>

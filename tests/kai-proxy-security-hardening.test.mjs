@@ -129,7 +129,7 @@ test('a body right at the route-specific byte limit is accepted, proving the lim
   // /master/chat, proving maxBodyBytes is read per-route, not from one
   // shared constant.
   const message = 'x'.repeat(4800);
-  const resp = await jsonRequest('master/chat', { body: { session_id: 's', message } });
+  const resp = await jsonRequest('master/chat', { body: { session_id: 's', message }, headers: { 'X-KAI-Master-Session': 's' } });
   assert.equal(resp.status, 200);
 });
 
@@ -158,7 +158,8 @@ test('every response carries cache-control: no-store, success or error', async (
 });
 
 test('a GET request never has its body read or Content-Type enforced (none expected)', async () => {
-  const resp = await rawRequest('system/status', { method: 'GET' });
+  // 2026-12-24: anonymous status is answered locally, so the forwarded GET is now an owner route with a session.
+  const resp = await rawRequest('master/report', { method: 'GET', headers: { 'X-KAI-Master-Session': 's' } });
   assert.equal(resp.status, 200);
   assert.equal(calls.length, 1);
 });

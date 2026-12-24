@@ -60,9 +60,10 @@ const ID_SEGMENT = "[a-z0-9-]{1,100}"; // covers both uuid4 lead_id and kebab-ca
 // individually, not inferred from a prefix. `category` controls which
 // headers/limits apply (see categorize() and bodyLimitFor() below).
 const ROUTES = [
-  { method: "GET", pattern: /^health$/, category: "PUBLIC" },
-  { method: "GET", pattern: /^system\/status$/, category: "PUBLIC" },
-  { method: "GET", pattern: /^control\/status$/, category: "PUBLIC" },
+  // 2026-12-24: anonymous callers of these three get a fixed local answer; only the control passphrase reaches the backend.
+  { method: "GET", pattern: /^health$/, category: "PUBLIC", ownerOnly: true },
+  { method: "GET", pattern: /^system\/status$/, category: "PUBLIC", ownerOnly: true },
+  { method: "GET", pattern: /^control\/status$/, category: "PUBLIC", ownerOnly: true },
 
   // HOSTED (Part 6/7, 2026-12-14): visitor chat and its readiness are answered by the independently hosted gateway
   // (lib/public-kai, Workers AI binding `AI`) BEFORE any bridge credential is read -- never the tunnel or the workstation.
@@ -186,10 +187,12 @@ async function recordDurableBlock(env, kind, clientKey) {
   }
 }
 
+const JSON_HEADERS = { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" };
+
 function unavailable(reason) {
   return new Response(JSON.stringify({ error: "backend_bridge_not_configured", reason }), {
     status: 503,
-    headers: { "content-type": "application/json", "cache-control": "no-store" },
+    headers: JSON_HEADERS,
   });
 }
 
@@ -208,7 +211,7 @@ async function constantTimeEqual(a, b) {
 function jsonError(status, error) {
   return new Response(JSON.stringify({ status: "error", error }), {
     status,
-    headers: { "content-type": "application/json", "cache-control": "no-store" },
+    headers: JSON_HEADERS,
   });
 }
 
@@ -270,19 +273,35 @@ export async function onRequest(context) {
     return handlePublicChat(new Request(request.url, { method: "POST", headers: request.headers, body: text }), env);
   }
 
+  // 2026-12-24 (privacy correction): an anonymous caller is answered from this Function alone. It learns nothing about
+  // the private backend: not its health, its control state, nor whether the tunnel is up. Public chat availability has
+  // its own hosted route (public/status), which never depends on the private system.
+  const providedPassphrase = request.headers.get("X-KAI-Control-Passphrase") || "";
+  const owner = Boolean(providedPassphrase && env.KAI_CONTROL_PASSPHRASE &&
+    (await constantTimeEqual(providedPassphrase, env.KAI_CONTROL_PASSPHRASE)));
+  if (route.ownerOnly && !owner) {
+    return new Response(JSON.stringify({ service: "projectkai_website", available: true, detail: "founder_authentication_required" }),
+      { status: 200, headers: JSON_HEADERS });
+  }
+  // Owner routes without a session are refused here instead of reaching (and so probing) the backend. Login stays open.
+  if (route.category === "MASTER" && subPath !== "master/login" && !request.headers.get("X-KAI-Master-Session")) {
+    return jsonError(401, "session_required");
+  }
+  // Only a caller with the passphrase or a master session sees configuration or tunnel wording and raw backend errors.
+  const trusted = owner || (route.category === "MASTER" && subPath !== "master/login");
+
   if (!env.KAI_BRIDGE_API_KEY) {
-    return unavailable("KAI_BRIDGE_API_KEY is not set on this Pages project yet.");
+    return trusted ? unavailable("KAI_BRIDGE_API_KEY is not set on this Pages project yet.") : jsonError(503, "service_unavailable");
   }
 
   if (route.category === "CONTROL") {
     if (!env.KAI_CONTROL_PASSPHRASE) {
-      return unavailable("KAI_CONTROL_PASSPHRASE is not set -- control actions stay disabled until you choose one.");
+      return jsonError(503, "service_unavailable");
     }
-    const provided = request.headers.get("X-KAI-Control-Passphrase") || "";
-    if (!(await constantTimeEqual(provided, env.KAI_CONTROL_PASSPHRASE))) {
+    if (!owner) {
       return new Response(JSON.stringify({ error: "unauthorized" }), {
         status: 401,
-        headers: { "content-type": "application/json", "cache-control": "no-store" },
+        headers: JSON_HEADERS,
       });
     }
   }
@@ -333,13 +352,7 @@ export async function onRequest(context) {
   // though those backend routes would simply ignore it today.
   if (route.category === "MASTER") {
     const masterSessionToken = request.headers.get("X-KAI-Master-Session");
-    if (masterSessionToken) {
-      upstreamHeaders.set("X-KAI-Master-Session", masterSessionToken);
-    } else if (subPath === "master/report") {
-      // 2026-12-18: no session at all on the owner report -> 401 here instead of a 500 from the upstream.
-      // Narrow on purpose (the audited finding); the backend still makes the real session decision for every route.
-      return jsonError(401, "session_required");
-    }
+    if (masterSessionToken) upstreamHeaders.set("X-KAI-Master-Session", masterSessionToken);
   }
 
   const upstreamUrl = `${BACKEND_ORIGIN}/api/${subPath}`;
@@ -359,7 +372,7 @@ export async function onRequest(context) {
   try {
     upstreamResponse = await fetch(upstreamUrl, init);
   } catch (err) {
-    return unavailable("Could not reach the backend bridge (Tunnel/Access may be down).");
+    return trusted ? unavailable("Could not reach the backend bridge (Tunnel/Access may be down).") : jsonError(503, "service_unavailable");
   }
 
   if (upstreamResponse.status >= 300 && upstreamResponse.status < 400) {
@@ -367,8 +380,19 @@ export async function onRequest(context) {
     return jsonError(502, "upstream_redirect_denied");
   }
 
+  if (!trusted && !upstreamResponse.ok) {
+    let data = {};
+    try { data = await upstreamResponse.json(); } catch { data = {}; }
+    return jsonError(upstreamResponse.status, safeErrorCode(data?.error));
+  }
+
   return new Response(upstreamResponse.body, {
     status: upstreamResponse.status,
-    headers: { "content-type": "application/json", "cache-control": "no-store" },
+    headers: JSON_HEADERS,
   });
+}
+
+// Keep an upstream error only if it is a short machine code; sentences, traces and host names become generic.
+export function safeErrorCode(value) {
+  return typeof value === "string" && /^[a-z0-9_]{1,48}$/.test(value) ? value : "upstream_error";
 }

@@ -103,6 +103,9 @@ const TYPES = [...new Set(CONTENT_INDEX.map((i) => i.type))].sort();
     return filtered;
   }
 
+  // The query can come from a shared ?q= link, so it is escaped before it is shown.
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
   function render(query) {
     const recommendations = document.getElementById("search-empty-recommendations");
     if (!query.trim()) {
@@ -113,7 +116,7 @@ const TYPES = [...new Set(CONTENT_INDEX.map((i) => i.type))].sort();
     if (recommendations) recommendations.hidden = true;
     const items = applyFiltersAndSort(search(query));
     if (!items.length) {
-      results.innerHTML = `<p class="search-empty">No matches for "${query}".</p>`;
+      results.innerHTML = `<p class="search-empty">No matches for "${esc(query)}".</p>`;
       return;
     }
     results.innerHTML = `<div class="search-grid">${items.map((item) => `

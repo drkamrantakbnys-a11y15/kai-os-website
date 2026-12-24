@@ -61,7 +61,7 @@ test('a dynamic lead-action path (uuid lead_id) is proxied with the master sessi
 });
 
 test('a dynamic proposal-action path (kebab task_id) is proxied correctly', async () => {
-  await request('master/proposals/demo-task-1/approve', { method: 'POST', body: { pin: '123456' } });
+  await request('master/proposals/demo-task-1/approve', { method: 'POST', body: { pin: '123456' }, headers: { 'X-KAI-Master-Session': 's' } });
   assert.equal(calls[0].url, 'https://api.projectkai.dev/api/master/proposals/demo-task-1/approve');
 });
 
@@ -72,7 +72,7 @@ test('an unrecognized lead action verb is rejected with 404, never reaches the b
 });
 
 test('master/leads/export is proxied to its own exact path, distinct from the dynamic action route', async () => {
-  await request('master/leads/export', { method: 'POST', body: { pin: '123456' } });
+  await request('master/leads/export', { method: 'POST', body: { pin: '123456' }, headers: { 'X-KAI-Master-Session': 's' } });
   assert.equal(calls[0].url, 'https://api.projectkai.dev/api/master/leads/export');
 });
 

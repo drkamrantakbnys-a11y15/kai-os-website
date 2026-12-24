@@ -84,6 +84,8 @@ const MODE_FRAMING = {
     });
   });
 
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
   function search(query) {
     const q = query.trim().toLowerCase();
     if (!q) return [];
@@ -105,7 +107,7 @@ const MODE_FRAMING = {
     if (!query.trim()) {
       results.innerHTML = `<p class="kai-assistant-empty">Ask KAI something above -- try a topic, category, or content type.</p>`;
     } else if (!matches.length) {
-      results.innerHTML = `<p class="kai-assistant-empty">Nothing real matched "${query}" yet -- KAI never invents an answer it doesn't have.</p>`;
+      results.innerHTML = `<p class="kai-assistant-empty">Nothing real matched "${esc(query)}" yet -- KAI never invents an answer it doesn't have.</p>`;
     } else {
       results.innerHTML = `<p class="kai-assistant-framing">${framing}</p><div class="kai-assistant-grid">${matches.map((item) => `
         <a class="kai-assistant-result" href="${item.href}"><span>${item.type}</span>${item.title}</a>`).join("")}</div>`;
